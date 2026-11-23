@@ -57,9 +57,12 @@ class ShellConnector(Connector):
 
     def _search_path(self) -> str:
         """PATH for allowlisted programs: the core runs under launchd without a shell profile, so Flutter, Homebrew and
-        the Android SDK are added (``coding.extra_path`` is shared with the coding runner)."""
+        the Android SDK are added (``coding.extra_path`` is shared with the coding runner). On POSIX hosts the system
+        directories /usr/bin and /bin come last as a fallback if the inherited PATH lacks them (xcrun, cp, sips …)."""
         extra = [os.path.expanduser(str(p)) for p in getattr(self.state.settings.coding, "extra_path", None) or []]
         fixed = ["/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/Library/Android/sdk/platform-tools")]
+        if os.name == "posix":
+            fixed += ["/usr/bin", "/bin"]
         return os.pathsep.join([os.environ.get("PATH", ""), *extra, *fixed])
 
     def tools(self) -> list[ToolSpec]:

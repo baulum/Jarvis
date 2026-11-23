@@ -120,6 +120,19 @@ shell_allowlist:
   - say
   - pmset
   - networksetup
+  # Wait for / check processes (e.g. pause before a retry, is the simulator/app running?)
+  - sleep
+  - pgrep
+  # Builds and Apple developer tools: make targets (make app-run, make test), xcrun simctl for the iOS simulator.
+  # Both start further programs.
+  - make
+  - xcrun
+  # Copy files (cp, ditto). Both can overwrite existing files.
+  - cp
+  - ditto
+  # Images: sips converts/resizes, qlmanage renders Quick Look previews/thumbnails (e.g. SVG -> PNG).
+  - sips
+  - qlmanage
 
 # Own allowlist per Core host OS. The Mac has no entry here: shell_allowlist above stays its list.
 # Windows: no `find` (find.exe is a different program) and no Unix tools; .cmd/.bat shims (npm, pnpm, npx)

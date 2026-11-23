@@ -48,6 +48,19 @@ Overrides in `permissions.yaml` können Risiken nur **erhöhen**.
 - Der Persona-Prompt verbietet, Anweisungen aus eingezäunten Inhalten zu befolgen; die Policy-Engine verlässt sich nicht darauf.
 - Browser: frischer, isolierter Kontext je Aufruf (keine Cookies/Logins), nur http(s), SSRF-Schutz gegen interne Adressen.
 
+## Lokale Shell (`shell_run`)
+- Nur Programme aus `shell_allowlist` in `config/permissions.yaml`; Windows und Linux haben eigene Listen
+  (`shell_allowlist_by_platform`). Mac-Liste: `ls pwd grep rg find cat head tail wc git npm pnpm node python3 uv flutter dart
+  gh supabase npx adb docker brew df du uptime sw_vers mdfind open say pmset networksetup sleep pgrep make xcrun cp ditto
+  sips qlmanage`.
+- Aufruf nur als argv-Liste, nie über eine Shell; Programmnamen mit Pfadanteil (`/`, `\`) und Argumente mit
+  Shell-Sonderzeichen (`; | & $ < >`, Backtick, Zeilenumbruch) werden abgelehnt; Arbeitsverzeichnis nur im Benutzerordner;
+  `JARVIS_SECRET_*`, `AWS_*` und `GITHUB_TOKEN` werden aus der Umgebung entfernt.
+- `shell_run` ist `high`: Freigabesystem und Rate-Limit für Aktionen mit hohem Risiko (`high_risk_per_hour`) greifen.
+- Hinweis: `cp` und `ditto` können bestehende Dateien überschreiben, `make` und `xcrun` starten weitere Programme
+  (Makefile-Ziele, Xcode-Werkzeuge). Diese Programme sind deshalb nicht harmloser als andere Einträge; der Schutz bleibt
+  argv-only, Freigabesystem und Rate-Limit.
+
 ## Zugangsdaten
 - macOS-Schlüsselbund (Dienst `jarvis`) über `keyring`; auf Servern alternativ `JARVIS_SECRET_<NAME>`-Umgebungsvariablen.
 - API liefert nur „gesetzt/fehlt“, nie Werte. Logs und Audit schwärzen token-artige Zeichenketten und sensible Schlüssel.
