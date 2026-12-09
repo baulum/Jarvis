@@ -233,6 +233,87 @@ export function groupEntries(entries: MonitorEntry[], min = 3): TimelineItem[] {
   return out;
 }
 
+/** "src/views/AgentsView.tsx" → "AgentsView.tsx"; commands and other text stay as they are. */
+function shortSubject(s: string): string {
+  const t = s.trim();
+  if (!t || /\s/.test(t) || !t.includes("/")) return t;
+  return t.split("/").filter(Boolean).pop() ?? t;
+}
+
+/** One line for a folded group: errors and running calls first, otherwise what the calls touched. */
+export function groupSummary(g: EntryGroup): string {
+  const errors = g.entries.filter((e) => e.status === "error").length;
+  const running = g.entries.filter((e) => e.status === "running").length;
+  const state = [errors ? `${errors} Fehler` : null, running ? `${running} läuft` : null].filter(Boolean).join(" · ");
+  if (state) return state;
+  const subjects = [...new Set(g.entries.map((e) => shortSubject(e.summary)).filter(Boolean))];
+  return subjects.join(", ");
+}
+
+// ------------------------------------------------------------------ parallel calls
+
+/** Position of a row inside a run of calls that overlap in time (drawn as one bracket). */
+export type ParallelMark = "none" | "start" | "mid" | "end";
+
+export interface TimeSpan {
+  /** start in ms (null: unknown) */
+  start: number | null;
+  /** end in ms; null while running (open end) */
+  end: number | null;
+}
+
+export function entrySpan(e: Pick<MonitorEntry, "at" | "durationS" | "status">): TimeSpan {
+  const start = e.at ? Date.parse(e.at) : Number.NaN;
+  if (Number.isNaN(start)) return { start: null, end: null };
+  if (e.durationS != null) return { start, end: start + e.durationS * 1000 };
+  return { start, end: e.status === "running" || e.status === "paused" ? null : start };
+}
+
+export function itemSpan(it: TimelineItem): TimeSpan {
+  if (it.type === "entry") return entrySpan(it.entry);
+  const spans = it.group.entries.map(entrySpan);
+  const starts = spans.map((s) => s.start).filter((v): v is number => v != null);
+  if (!starts.length) return { start: null, end: null };
+  const open = spans.some((s) => s.start != null && s.end == null);
+  const ends = spans.map((s) => s.end).filter((v): v is number => v != null);
+  return { start: Math.min(...starts), end: open ? null : Math.max(...ends, ...starts) };
+}
+
+/**
+ * Marks rows (oldest first) that ran at the same time as a neighbour: a row joins the run when it started
+ * before every earlier row of the run had finished. Rows of one run share a bracket in the timeline.
+ */
+export function parallelMarks(spans: TimeSpan[]): ParallelMark[] {
+  const marks: ParallelMark[] = spans.map(() => "none");
+  let runStart = -1;
+  let runEnd = Number.NEGATIVE_INFINITY;
+  const close = (last: number) => {
+    if (runStart >= 0 && last > runStart) {
+      marks[runStart] = "start";
+      for (let k = runStart + 1; k < last; k++) marks[k] = "mid";
+      marks[last] = "end";
+    }
+  };
+  spans.forEach((s, i) => {
+    if (s.start == null) {
+      close(i - 1);
+      runStart = -1;
+      runEnd = Number.NEGATIVE_INFINITY;
+      return;
+    }
+    const end = s.end ?? Number.POSITIVE_INFINITY;
+    if (runStart >= 0 && s.start < runEnd) {
+      runEnd = Math.max(runEnd, end);
+      return;
+    }
+    close(i - 1);
+    runStart = i;
+    runEnd = end;
+  });
+  close(spans.length - 1);
+  return marks;
+}
+
 // ------------------------------------------------------------------ headline
 
 export interface JobPhase {

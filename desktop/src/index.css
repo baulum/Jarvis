@@ -374,6 +374,17 @@
   animation: msg-in 420ms var(--ease-out-expo) both;
 }
 
+/* Content of a row that was just opened (log entry, command, list group): short settle, no height animation */
+@keyframes disclose {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+.disclose {
+  animation: disclose 180ms var(--ease-out-quint) both;
+}
+
 /* Voice level bars */
 @keyframes level {
   50% {

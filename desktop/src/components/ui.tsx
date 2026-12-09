@@ -256,14 +256,21 @@ export function Toggle({
   onChange,
   label,
   disabled,
+  id,
+  describedBy,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label: string;
   disabled?: boolean;
+  /** lets a visible <label htmlFor> next to the switch toggle it */
+  id?: string;
+  describedBy?: string;
 }) {
   return (
     <button
+      id={id}
+      aria-describedby={describedBy}
       type="button"
       role="switch"
       aria-checked={checked}

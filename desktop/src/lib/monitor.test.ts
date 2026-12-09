@@ -1,9 +1,12 @@
 // Agent monitor model: status mapping, chronological timeline, filters, grouping, headline.
 import { describe, expect, it } from "vitest";
 import {
+  entrySpan,
   entryStatus,
   filterEntries,
   groupEntries,
+  groupSummary,
+  parallelMarks,
   jobEntries,
   jobPhase,
   liveEntries,
@@ -191,5 +194,37 @@ describe("jobPhase", () => {
     expect(jobPhase(monitor({ status: "paused", current: { kind: "paused", label: "Pausiert", tool: "Bash" } }))).toMatchObject({ status: "paused", tool: "Bash" });
     expect(jobPhase(monitor({ status: "failed", current: { kind: "done", label: "Fehlgeschlagen" } }))).toMatchObject({ status: "error", title: "Fehlgeschlagen" });
     expect(jobPhase(monitor({ status: "completed", current: { kind: "done", label: "Abgeschlossen" } })).status).toBe("ok");
+  });
+});
+
+describe("groupSummary", () => {
+  const entry = (id: string, summary: string, status: MonitorEntry["status"] = "ok"): MonitorEntry => ({
+    id,
+    kind: "tool",
+    at: at(1),
+    tool: "Read",
+    summary,
+    status,
+    durationS: 1,
+  });
+  it("lists the files a run of reads touched, short names only and without repeats", () => {
+    const g = { id: "g", tool: "Read", status: "ok" as const, at: at(1), durationS: 3, entries: [entry("1", "/r/src/a.ts"), entry("2", "/r/src/b.ts"), entry("3", "/r/src/a.ts")] };
+    expect(groupSummary(g)).toBe("a.ts, b.ts");
+  });
+  it("puts errors and running calls first", () => {
+    const g = { id: "g", tool: "Read", status: "error" as const, at: at(1), durationS: null, entries: [entry("1", "a", "error"), entry("2", "b", "running")] };
+    expect(groupSummary(g)).toBe("1 Fehler · 1 läuft");
+  });
+});
+
+describe("parallelMarks", () => {
+  const span = (start: number, dur: number | null, status: MonitorEntry["status"] = "ok") => entrySpan({ at: at(start), durationS: dur, status });
+  it("brackets calls that overlap in time and leaves sequential ones alone", () => {
+    // 0-5 and 0-3 and 2-4 overlap; 6-7 starts after all ended; 7-8 starts exactly when 6-7 ends
+    expect(parallelMarks([span(0, 5), span(0, 3), span(2, 2), span(6, 1), span(7, 1)])).toEqual(["start", "mid", "end", "none", "none"]);
+  });
+  it("treats a running call as open ended and unknown times as breaks", () => {
+    expect(parallelMarks([span(0, null, "running"), span(9, 1)])).toEqual(["start", "end"]);
+    expect(parallelMarks([span(0, 5), { start: null, end: null }, span(1, 1)])).toEqual(["none", "none", "none"]);
   });
 });

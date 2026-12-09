@@ -434,9 +434,9 @@ export function handleBusEvent(ev: BusEvent): void {
     const title = String(d.title ?? "Benachrichtigung");
     const body = String(d.body ?? "");
     const level = String(d.level ?? "info");
+    const target = notificationTarget(String(d.event ?? ""), d.data as Record<string, unknown> | undefined);
     // approval toasts are raised by approval.requested already
     if (d.event !== "approval.requested") {
-      const target = notificationTarget(String(d.event ?? ""), d.data as Record<string, unknown> | undefined);
       st.pushToast({
         tone: level === "error" || level === "critical" ? "bad" : level === "warning" ? "warn" : "info",
         title,
@@ -444,7 +444,8 @@ export function handleBusEvent(ev: BusEvent): void {
         action: target ? { label: "Öffnen", ...target } : undefined,
       });
     }
-    void nativeNotify(title, body).catch(() => undefined);
+    // a click on the system notification brings the app up on the job, task or approval it is about
+    void nativeNotify(title, body, target ? () => useApp.getState().openTarget(target) : undefined).catch(() => undefined);
     return;
   }
   if (type === "system.killswitch") {

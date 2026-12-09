@@ -9,6 +9,7 @@ export function StatusRing({
   size = 18,
   label,
   decorative = false,
+  still = false,
   className = "",
 }: {
   status: EntryStatus;
@@ -18,8 +19,11 @@ export function StatusRing({
   label?: string;
   /** the state is already said in text next to it: hide the symbol from assistive tech */
   decorative?: boolean;
+  /** no pop-in: for rows that mount already finished (long lists), the check appears without a bounce */
+  still?: boolean;
   className?: string;
 }) {
+  const pop = still ? undefined : "pop-in";
   const c = size / 2;
   const r = c - 2;
   const len = 2 * Math.PI * r;
@@ -71,13 +75,13 @@ export function StatusRing({
         </>
       )}
       {status === "ok" && (
-        <g className="pop-in" style={{ transformOrigin: "center", transformBox: "fill-box" }}>
+        <g className={pop} style={{ transformOrigin: "center", transformBox: "fill-box" }}>
           <circle cx={c} cy={c} r={c - 1} fill="var(--color-ok)" />
           <path d={`M${c - r * 0.45} ${c + 0.2} l${r * 0.3} ${r * 0.3} l${r * 0.6} ${-r * 0.62}`} fill="none" stroke="#10130f" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
         </g>
       )}
       {status === "error" && (
-        <g className="pop-in" style={{ transformOrigin: "center", transformBox: "fill-box" }}>
+        <g className={pop} style={{ transformOrigin: "center", transformBox: "fill-box" }}>
           <circle cx={c} cy={c} r={c - 1} fill="var(--color-alarm)" />
           <path d={`M${c - r * 0.36} ${c - r * 0.36} L${c + r * 0.36} ${c + r * 0.36} M${c + r * 0.36} ${c - r * 0.36} L${c - r * 0.36} ${c + r * 0.36}`} stroke="#1a0f0e" strokeWidth={1.9} strokeLinecap="round" />
         </g>

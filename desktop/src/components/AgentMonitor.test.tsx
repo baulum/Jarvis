@@ -55,7 +55,7 @@ describe("MonitorTimeline", () => {
     expect(screen.queryByText("Bash 3")).toBeNull();
 
     fireEvent.click(screen.getByRole("tab", { name: /Fehler/ }));
-    expect(screen.getByText("Keine Fehler – alles im grünen Bereich.")).toBeTruthy();
+    expect(screen.getByText("Keine Fehler in diesem Protokoll.")).toBeTruthy();
     fireEvent.click(screen.getByText("Filter zurücksetzen"));
     expect(screen.getByText("Bash 3")).toBeTruthy();
   });

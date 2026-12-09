@@ -39,14 +39,50 @@ export async function openExternal(url: string): Promise<void> {
 
 let notifyPermission: boolean | null = null;
 
-export async function nativeNotify(title: string, body: string): Promise<void> {
+/**
+ * What a click on the last system notification should open. The notification plugin reports no clicks on
+ * macOS; a click only brings the app to the front. So when the window gains focus shortly after a
+ * notification arrived in the background, its target opens (the job, task or approval it is about).
+ */
+let pendingOpen: { run: () => void; at: number } | null = null;
+let focusHooked = false;
+export const NOTIFY_OPEN_WINDOW_MS = 10 * 60_000;
+
+/** Runs the target of the last background notification once, if it is recent enough. */
+export function consumePendingOpen(now: number = Date.now()): boolean {
+  const p = pendingOpen;
+  pendingOpen = null;
+  if (!p || now - p.at > NOTIFY_OPEN_WINDOW_MS) return false;
+  p.run();
+  return true;
+}
+
+export function rememberOpen(run: () => void, now: number = Date.now()): void {
+  pendingOpen = { run, at: now };
+}
+
+function hookFocus(): void {
+  if (focusHooked) return;
+  focusHooked = true;
+  window.addEventListener("focus", () => consumePendingOpen());
+  void import("@tauri-apps/api/window")
+    .then(({ getCurrentWindow }) => getCurrentWindow().onFocusChanged(({ payload }) => payload && consumePendingOpen()))
+    .catch(() => undefined);
+}
+
+export async function nativeNotify(title: string, body: string, onOpen?: () => void): Promise<void> {
   if (!inTauri()) return;
   const n = await import("@tauri-apps/plugin-notification");
   if (notifyPermission === null) {
     notifyPermission = await n.isPermissionGranted();
     if (!notifyPermission) notifyPermission = (await n.requestPermission()) === "granted";
   }
-  if (notifyPermission) n.sendNotification({ title, body });
+  if (!notifyPermission) return;
+  n.sendNotification({ title, body });
+  if (onOpen && !document.hasFocus()) {
+    rememberOpen(onOpen);
+    hookFocus();
+  }
 }
 
 /** Asks for a destination and writes the bytes there. Returns the path or null when cancelled. */
