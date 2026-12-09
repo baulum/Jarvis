@@ -39,6 +39,7 @@ import {
   type ToolData,
   type ToolSpan,
 } from "../../lib/timeline";
+import { WordReveal } from "../../island/WordReveal";
 import { useApp } from "../../store/app";
 import { StatusRing } from "../StatusRing";
 import { Markdown } from "../Markdown";
@@ -54,9 +55,11 @@ interface Props {
   lastRows?: number;
   onLoadOlder?: () => void;
   loadingOlder?: boolean;
+  /** key of a message from Sir whose words fade in one by one (the voice pill's fresh transcript) */
+  revealKey?: string | null;
 }
 
-export function ChatTimeline({ thread, compact = false, lastRows, onLoadOlder, loadingOlder }: Props) {
+export function ChatTimeline({ thread, compact = false, lastRows, onLoadOlder, loadingOlder, revealKey }: Props) {
   const rows = useMemo(() => buildRows(thread.events), [thread.events]);
   const shown = lastRows ? rows.slice(-lastRows) : rows;
   const toggleCheck = useApp((s) => s.toggleCheck);
@@ -80,7 +83,7 @@ export function ChatTimeline({ thread, compact = false, lastRows, onLoadOlder, l
       {shown.map((row) => (
         <div key={row.key} className={compact ? undefined : "timeline-row"}>
           {row.type === "user" ? (
-            <UserBubble event={row.event} compact={compact} />
+            <UserBubble event={row.event} compact={compact} reveal={revealKey != null && revealKey === row.key} />
           ) : row.type === "system" ? (
             <SystemNote event={row.event} />
           ) : (
@@ -94,7 +97,7 @@ export function ChatTimeline({ thread, compact = false, lastRows, onLoadOlder, l
 
 // ------------------------------------------------------------------ message types
 
-const UserBubble = memo(function UserBubble({ event, compact }: { event: TimelineEvent<MessageData>; compact: boolean }) {
+const UserBubble = memo(function UserBubble({ event, compact, reveal = false }: { event: TimelineEvent<MessageData>; compact: boolean; reveal?: boolean }) {
   const files = messageAttachments(event.data.attachments);
   const text = event.data.text;
   if (compact)
@@ -103,7 +106,7 @@ const UserBubble = memo(function UserBubble({ event, compact }: { event: Timelin
         {files.length > 0 && <SentAttachments items={files} compact />}
         {text && (
           <div className="selectable text-right text-ink-dim">
-            <Markdown text={text} compact />
+            {reveal ? <WordReveal text={text} /> : <Markdown text={text} compact />}
           </div>
         )}
       </div>

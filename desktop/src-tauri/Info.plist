@@ -4,7 +4,11 @@
 <dict>
 	<!-- The app starts the voice daemon, so macOS attributes microphone access to J.A.R.V.I.S. -->
 	<key>NSMicrophoneUsageDescription</key>
-	<string>J.A.R.V.I.S. hört auf „Hey Jarvis“ und versteht deine gesprochenen Befehle.</string>
+	<string>J.A.R.V.I.S. hört auf „Hey Jarvis“ und, solange du die Fn-Taste hältst, auf deine gesprochenen Befehle.</string>
+	<!-- The Fn key watcher (src/fn_key.rs) needs Input Monitoring. macOS has no official usage key for it and shows
+	     its own fixed text in the prompt; this entry documents the purpose for reviewers and tools that read it. -->
+	<key>NSInputMonitoringUsageDescription</key>
+	<string>J.A.R.V.I.S. erkennt, wann du die Fn-Taste drückst, um zuzuhören. Tastenanschläge werden weder gespeichert noch gesendet.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>J.A.R.V.I.S. steuert auf deinen Befehl andere Apps (z. B. Kurzbefehle und Skripte).</string>
 </dict>

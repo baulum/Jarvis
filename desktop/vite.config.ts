@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -28,6 +29,13 @@ export default defineConfig({
     target: "safari16",
     sourcemap: false,
     chunkSizeWarningLimit: 900,
+    // two windows: the command centre and the voice pill under the notch (src-tauri/src/island.rs)
+    rollupOptions: {
+      input: {
+        main: resolve(import.meta.dirname, "index.html"),
+        island: resolve(import.meta.dirname, "island.html"),
+      },
+    },
   },
   test: {
     environment: "node",

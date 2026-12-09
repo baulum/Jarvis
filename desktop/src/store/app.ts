@@ -505,14 +505,29 @@ export async function checkDesktopBuild(commit: string = BUILD_COMMIT): Promise<
 
 let client: RealtimeClient | null = null;
 
-export function startRealtime(): RealtimeClient {
+export interface RealtimeStartOptions {
+  /** live log lines (the main window's log view); the voice pill does without */
+  logs?: boolean;
+  /** compare the app build with the Core's UI code once (main window only) */
+  checkBuild?: boolean;
+  /** extra listener after the store has folded the event in (the voice pill: transcripts, failed turns) */
+  onEvent?: (ev: BusEvent) => void;
+}
+
+export function startRealtime(opts: RealtimeStartOptions = {}): RealtimeClient {
   if (client) return client;
+  const { logs = true, checkBuild = true, onEvent } = opts;
   setSnapshotLoader((since, boot) => api.activity(since, boot));
   client = new RealtimeClient({
     baseUrl: useApp.getState().coreUrl,
-    logs: true,
+    logs,
     getToken: () => useApp.getState().token,
-    onEvent: handleBusEvent,
+    onEvent: onEvent
+      ? (ev) => {
+          handleBusEvent(ev);
+          onEvent(ev);
+        }
+      : handleBusEvent,
     onLog: handleLog,
     onState: (connection) => {
       useApp.setState({ connection });
@@ -526,7 +541,7 @@ export function startRealtime(): RealtimeClient {
       void st.refreshStatus();
       void st.refreshApprovals();
       void st.refreshUnread();
-      if (!import.meta.env.DEV) void checkDesktopBuild(); // the dev server reloads changed code by itself
+      if (checkBuild && !import.meta.env.DEV) void checkDesktopBuild(); // the dev server reloads changed code by itself
       // events sent while the socket was down are in the stored timeline: merge them back in, by seq
       if (st.activeSessionId && st.threads[st.activeSessionId]?.loaded) void st.loadThread(st.activeSessionId).catch(() => undefined);
       (Object.keys(st.versions) as Topic[]).forEach(bump);

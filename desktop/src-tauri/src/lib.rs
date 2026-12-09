@@ -5,9 +5,12 @@
 //!   remote Core (`client.json`, over Tailscale), its address and token,
 //! - menu bar (tray) icon with quick actions,
 //! - global shortcut to summon the window,
+//! - the voice pill under the notch, summoned with the Fn key or a fallback key (island.rs, fn_key.rs),
 //! - hide-to-tray on close, optional launch at login.
 
 mod core_client;
+mod fn_key;
+mod island;
 mod launcher;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -208,10 +211,19 @@ pub fn run() {
             get_core_connection,
             set_core_connection,
             clear_core_connection,
-            frontend_log
+            frontend_log,
+            island::island_status,
+            island::island_settings_set,
+            island::island_request_permission,
+            island::island_open_system_settings,
+            island::island_geometry,
+            island::island_show,
+            island::island_hide,
+            island::island_hit_rect
         ])
         .setup(move |app| {
             build_tray(app)?;
+            island::init(app.handle()); // voice pill under the notch + Fn / fallback key (macOS)
             launcher::start_services(app.handle());
             if let Err(e) = app.global_shortcut().register(summon) {
                 eprintln!("[jarvis-desktop] global shortcut Cmd+Shift+J unavailable: {e}");

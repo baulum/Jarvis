@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { IslandCard } from "../components/IslandCard";
 import { PersonaCard } from "../components/PersonaCard";
 import { SystemPromptCard } from "../components/SystemPromptCard";
 import { WakeupCard } from "../components/WakeupCard";
@@ -45,6 +46,7 @@ export function SettingsView() {
             </div>
           </Section>
         )}
+        <IslandCard />
         <PersonaCard />
         <SystemPromptCard />
         <WakeupCard />

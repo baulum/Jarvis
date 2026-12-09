@@ -14,7 +14,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.7.3", features = [] }
 
 [dependencies]
-tauri = { version = "2.12.4", features = ["tray-icon", "image-png"] }
+# macos-private-api: transparent window for the voice pill under the notch (src/island.rs)
+tauri = { version = "2.12.4", features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-notification = "2.7.0"
 tauri-plugin-opener = "2.7.2"
 tauri-plugin-dialog = "2.8.3"
@@ -23,6 +24,11 @@ tauri-plugin-autostart = "2.7.0"
 tauri-plugin-global-shortcut = "2.4.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+
+# Voice pill (src/island.rs): window level and notch geometry. Same versions tao already uses (no new download).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSScreen"] }
 
 [profile.release]
 codegen-units = 1
