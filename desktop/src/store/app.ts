@@ -22,7 +22,9 @@ import { notificationTarget } from "../lib/targets";
 import type { Approval, BusEvent, CodingLogLine, LogEntry, SystemStatus, VoiceState } from "../lib/types";
 
 export type ViewId =
+  | "home"
   | "chat"
+  | "graph"
   | "voice"
   | "tasks"
   | "approvals"
@@ -141,7 +143,7 @@ export const useApp = create<AppState>((set, get) => ({
   statusError: null,
   greeting: null,
   voice: {},
-  view: "chat",
+  view: "home",
   threads: {},
   activeSessionId: null,
   liveTools: [],
@@ -170,11 +172,8 @@ export const useApp = create<AppState>((set, get) => ({
   turnModels: {},
   focus: { seq: 0 },
 
-  // The former views open in the system panel above the brain (toasts and buttons still call setView).
-  setView: (view) => {
-    set({ view });
-    useBrain.getState().openOverlay(view === "chat" ? null : "system", view);
-  },
+  // Views fill the main area of the shell; toasts, slash commands and buttons all go through here.
+  setView: (view) => set({ view }),
   openTarget: ({ view, job, task }) => {
     set((s) => ({ focus: { job, task, seq: s.focus.seq + 1 } }));
     get().setView(view);

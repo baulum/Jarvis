@@ -61,12 +61,7 @@ dev_dependencies:
 # The following section is specific to Flutter packages.
 flutter:
   uses-material-design: true
-  shaders:
-    - shaders/core.frag
   fonts:
-    - family: Saira
-      fonts:
-        - asset: assets/fonts/Saira.ttf
     - family: JetBrainsMono
       fonts:
         - asset: assets/fonts/JetBrainsMono.ttf

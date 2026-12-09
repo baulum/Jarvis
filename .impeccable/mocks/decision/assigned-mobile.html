@@ -1,0 +1,56 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Sichtkartei · Handy</title>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--karton:#ECEDE6;--card:#FCFCF9;--tinte:#1F2A5C;--ink:#1A2142;--dim:#596083;--line:rgba(31,42,92,.14);--signal:#FF6A2B;--alarm:#C8342A}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:390px;height:844px;overflow:hidden}
+body{font-family:"Schibsted Grotesk",sans-serif;background:var(--karton);color:var(--ink);font-size:15px;line-height:1.45;display:flex;flex-direction:column}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sb{height:30px;padding:8px 22px 0;font-size:13px;font-weight:700;display:flex;justify-content:space-between}
+.app{display:flex;align-items:center;gap:10px;padding:10px 12px 10px 20px}
+.app b{font-size:16px;letter-spacing:.06em}.app span{font-size:13px;color:var(--dim)}
+.pw{margin-left:auto;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--alarm);border:1.5px solid rgba(200,52,42,.4)}
+.kartei{padding:8px 14px 0}
+.ask{position:relative;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 16px 14px;box-shadow:0 20px 30px -24px rgba(31,42,92,.6);animation:up .8s cubic-bezier(.16,1,.3,1) both}
+@keyframes up{from{transform:translateY(16px) rotate(-.8deg)}to{transform:none}}
+.rider{position:absolute;top:-9px;left:16px;width:44px;height:9px;border-radius:3px 3px 0 0;background:repeating-linear-gradient(135deg,#E3A21A 0 5px,#F4CD6A 5px 10px);background-size:28px 9px;animation:st 1.2s linear infinite}
+@keyframes st{to{background-position:28px 0}}
+.ask small{font-size:12.5px;color:var(--dim)}.ask h3{font-size:17px;line-height:1.25;margin:4px 0 12px}
+.btns{display:flex;gap:8px}.btn{flex:1;height:44px;border-radius:7px;display:grid;place-items:center;font-weight:700;font-size:14.5px}
+.btn.p{background:var(--tinte);color:#fff}.btn.s{border:1px solid rgba(31,42,92,.3)}
+.edge{position:relative;background:var(--card);border:1px solid var(--line);border-bottom:0;border-radius:7px 7px 0 0;padding:11px 14px 10px;margin-top:-4px}
+.edge:first-of-type{margin-top:10px}
+.edge .row{display:flex;justify-content:space-between;font-size:12.5px;color:var(--dim)}.edge b{font-size:14.5px;color:var(--ink)}
+.track{position:relative;height:6px;margin-top:9px;border-top:1px solid rgba(31,42,92,.22);background:repeating-linear-gradient(90deg,rgba(31,42,92,.22) 0 1px,transparent 1px 20%) top/100% 6px no-repeat}
+.track i{position:absolute;top:-13px;width:11px;height:12px;border-radius:3px 3px 0 0;background:var(--signal);margin-left:-5px;animation:creep 6s cubic-bezier(.65,0,.35,1) infinite alternate}
+@keyframes creep{from{left:52%}to{left:59%}}
+.log{flex:1;padding:16px 14px 0;display:flex;flex-direction:column;gap:12px;min-height:0;overflow:hidden}
+.me{align-self:flex-end;max-width:280px;text-align:right;font-size:15px}
+.meta{font-size:12px;color:var(--dim)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:7px;padding:12px 14px;font-size:15px}
+.composer{position:relative;z-index:2;margin:24px 14px 10px;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:12px 10px 12px 16px;display:flex;align-items:center;gap:10px}
+.composer .tag{position:absolute;top:-21px;left:14px;background:var(--signal);color:#2B1100;font-size:12px;font-weight:700;padding:2px 8px;border-radius:4px 4px 0 0}
+.said{flex:1;font-size:15.5px;line-height:1.3}
+.mic{position:relative;width:52px;height:52px;border-radius:50%;background:var(--signal);color:#2B1100;display:grid;place-items:center;flex:none}
+.mic::before{content:"";position:absolute;inset:-5px;border-radius:50%;border:2px solid var(--signal);animation:ring 1.6s cubic-bezier(.16,1,.3,1) infinite}
+@keyframes ring{from{transform:scale(.85);opacity:.9}to{transform:scale(1.25);opacity:0}}
+.tabs{height:72px;background:var(--tinte);display:grid;grid-template-columns:repeat(4,1fr);color:rgba(233,235,245,.72);font-size:12.5px;padding-bottom:8px}
+.tabs a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+.tabs a.on{color:#fff;font-weight:700}.tabs a.on svg{background:rgba(255,255,255,.16);border-radius:14px;width:52px;padding:2px 14px;box-sizing:content-box}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<svg style="display:none"><symbol id="mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol><symbol id="pwr" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></symbol><symbol id="chat" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol><symbol id="list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol><symbol id="ok" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="more" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol></svg>
+<div class="sb"><span>11:42</span><span>5G · 82 %</span></div>
+<div class="app"><b>J.A.R.V.I.S.</b><span>Jarvis · Sonnet 5.5</span><span class="pw"><svg class="i"><use href="#pwr"/></svg></span></div>
+<div class="kartei">
+  <div class="ask"><span class="rider"></span><small>Freigabe nötig · Risiko hoch · 11:41</small><h3>Blogbeitrag auf parissis-taxi.de veröffentlichen</h3><div class="btns"><span class="btn p">Freigeben</span><span class="btn s">Ablehnen</span></div></div>
+  <div class="edge"><div class="row"><b>CSV-Export reparieren</b><span>Tests · 7 min</span></div><div class="track"><i></i></div></div>
+  <div class="edge"><div class="row"><b>Search-Console-Bericht</b><span>Schreiben</span></div><div class="track"><i style="left:46%;animation-duration:8s"></i></div></div>
+</div>
+<div class="log">
+  <div class="me"><div class="meta">Sir · 11:40</div>Und im Lead-Tool ist der CSV-Export kaputt, Umlaute kommen falsch an.</div>
+  <div class="card"><div class="meta">K 0413 · Jarvis · 11:40</div>Gefunden: Der Export schreibt Latin-1 statt UTF-8. Ich repariere das in einem eigenen Branch und melde mich, sobald die Tests grün sind.</div>
+</div>
+<div class="composer"><span class="tag">Hört zu</span><div class="said">und erinner mich um drei an den Rückruf</div><span class="mic"><svg class="i"><use href="#mic"/></svg></span></div>
+<nav class="tabs"><a class="on"><svg class="i"><use href="#chat"/></svg>Gespräch</a><a><svg class="i"><use href="#list"/></svg>Aufträge</a><a><svg class="i"><use href="#ok"/></svg>Freigaben</a><a><svg class="i"><use href="#more"/></svg>Mehr</a></nav>
+</body></html>

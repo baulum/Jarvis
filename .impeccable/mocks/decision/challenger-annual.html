@@ -1,0 +1,88 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Tafelteil · Desktop</title>
+<link href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--stock:#F5F4F6;--ink:#16181A;--dim:#5E6064;--hair:#C9C7C4;--seal:#DCDDF3;--sealink:#5A5FB8;--alarm:#C7362B}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1440px;height:900px;overflow:hidden}
+body{font-family:"Albert Sans",sans-serif;color:var(--ink);font-size:15px;line-height:1.5;background:radial-gradient(60% 50% at 0% 0%,#FAF6F5,transparent 70%),radial-gradient(50% 50% at 100% 100%,#EEF3EF,transparent 70%),var(--stock)}
+::selection{background:var(--seal)}
+svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.bar{height:64px;background:var(--ink);color:#F5F4F6;display:flex;align-items:center;padding:0 48px;gap:36px}
+.mark{font-weight:600;letter-spacing:.06em;font-size:15px}
+.bar nav{display:flex;gap:6px;font-size:14px}
+.bar nav a{padding:7px 12px;color:rgba(245,244,246,.7)}
+.bar nav a.on{background:var(--seal);color:var(--ink);font-weight:600}
+.bar nav .n{margin-left:6px;opacity:.7}
+.bar .r{margin-left:auto;display:flex;align-items:center;gap:20px;font-size:13.5px;color:rgba(245,244,246,.72)}
+.kill{background:var(--alarm);color:#fff;font-weight:600;height:38px;padding:0 16px;display:flex;align-items:center;gap:8px}
+.page{display:grid;grid-template-columns:repeat(12,1fr);column-gap:40px;padding:40px 48px 0;height:836px}
+.plate{position:relative;border:1px solid var(--hair);padding:30px 34px}
+.plate .c{position:absolute;width:22px;height:22px;color:var(--ink)}
+.c.tl{top:-11px;left:-11px}.c.tr{top:-11px;right:-11px}.c.bl{bottom:-11px;left:-11px}.c.br{bottom:-11px;right:-11px}
+.talk{grid-column:1/8;display:flex;flex-direction:column;height:780px}
+h1{font-size:48px;font-weight:400;letter-spacing:-.02em;line-height:1}
+.sub{color:var(--dim);font-size:14px;margin-top:10px;padding-bottom:22px;border-bottom:1px solid var(--hair)}
+.log{flex:1;display:flex;flex-direction:column;gap:22px;padding-top:24px}
+.me{align-self:flex-end;max-width:440px;text-align:right}
+.meta{font-size:13px;color:var(--dim);margin-bottom:3px}
+.him{max-width:560px;padding-top:12px;border-top:1px solid var(--hair)}
+.tie{display:inline-flex;align-items:center;gap:8px;margin-top:10px;font-size:13.5px;color:var(--dim)}
+.tie i{width:8px;height:8px;border-radius:50%;background:var(--ink)}
+.compose{display:flex;gap:10px;align-items:center}
+.field{flex:1;height:50px;border:1px solid var(--ink);display:flex;align-items:center;padding:0 16px;font-size:16px;color:var(--dim)}
+.circ{width:50px;height:50px;border-radius:50%;border:1px solid var(--ink);display:grid;place-items:center;background:var(--seal)}
+.go{height:50px;padding:0 22px;background:var(--ink);color:#fff;display:flex;align-items:center;font-weight:600}
+.stamp{position:absolute;top:22px;right:30px;width:124px;height:124px;color:var(--sealink)}
+.stamp svg{width:124px;height:124px;animation:turn 9s linear infinite}
+@keyframes turn{to{transform:rotate(360deg)}}
+.stamp b{position:absolute;inset:0;display:grid;place-items:center;font-size:24px;font-weight:600;color:var(--sealink);text-align:center;line-height:1}
+.stamp b span{display:block;font-size:12px;font-weight:400;margin-top:4px}
+.work{grid-column:8/13;display:flex;flex-direction:column;gap:30px}
+h2{font-size:28px;font-weight:400;letter-spacing:-.015em;display:flex;justify-content:space-between;align-items:baseline}
+h2 span{font-size:12.5px;color:var(--dim)}
+.ask{background:var(--seal);border-color:transparent;padding:24px 26px}
+.ask small{font-size:13px;color:#A1261D;font-weight:600}
+.ask h3{font-size:19px;font-weight:600;line-height:1.3;margin:6px 0}
+.ask p{font-size:13.5px;color:var(--dim)}
+.btns{display:flex;gap:10px;margin-top:16px}.btn{height:42px;padding:0 18px;display:flex;align-items:center;font-weight:600;font-size:14px}
+.btn.p{background:var(--ink);color:#fff}.btn.s{border:1px solid var(--ink)}
+.jobs{border-top:1px solid var(--hair)}
+.job{padding:16px 0;border-bottom:1px solid var(--hair)}
+.job .row{display:flex;justify-content:space-between;font-size:13px;color:var(--dim)}.job .row b{font-size:15.5px;font-weight:600;color:var(--ink)}
+.dots{display:grid;grid-template-columns:repeat(40,1fr);gap:4px;margin-top:12px}
+.dots i{height:6px;border-radius:50%;aspect-ratio:1;background:var(--hair)}
+.dots i.f{background:var(--ink)}.dots i.p{animation:fill 1.2s steps(2) infinite;background:var(--ink)}
+@keyframes fill{50%{background:var(--hair)}}
+.step{font-size:13px;color:var(--dim);margin-top:8px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<svg style="display:none"><symbol id="x" viewBox="0 0 22 22"><path d="M11 0v22M0 11h22" stroke="currentColor" stroke-width="1"/><circle cx="11" cy="11" r="5" fill="none" stroke="currentColor" stroke-width="1"/></symbol><symbol id="mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol><symbol id="pwr" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></symbol></svg>
+<header class="bar"><span class="mark">J.A.R.V.I.S.</span>
+  <nav><a class="on">Gespräch</a><a>Aufträge<span class="n">3</span></a><a>Freigaben<span class="n">1</span></a><a>Zeitplaner</a><a>Gedächtnis</a><a>Kundensuche</a><a>Social Media</a><a>System</a></nav>
+  <div class="r"><span>Jarvis · Sonnet 5.5</span><span class="kill"><svg class="i"><use href="#pwr"/></svg>Not-Aus</span></div>
+</header>
+<div class="page">
+  <section class="plate talk"><svg class="c tl"><use href="#x"/></svg><svg class="c tr"><use href="#x"/></svg><svg class="c bl"><use href="#x"/></svg><svg class="c br"><use href="#x"/></svg>
+    <div class="stamp"><svg viewBox="0 0 150 150"><defs><path id="ring" d="M75 75m-60 0a60 60 0 1 1 120 0a60 60 0 1 1-120 0"/></defs><circle cx="75" cy="75" r="72" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="75" cy="75" r="46" fill="none" stroke="currentColor" stroke-width="1"/><text font-size="13" font-family="Albert Sans" font-weight="600" letter-spacing="2.4" fill="currentColor"><textPath href="#ring">J.A.R.V.I.S. · HÖRT ZU · SONNET 5.5 · HÖRT ZU ·</textPath></text></svg><b>2<span>laufen</span></b></div>
+    <h1>Gespräch</h1>
+    <div class="sub">Heute, 09:12 bis 11:41 · drei Aufträge aus diesem Gespräch</div>
+    <div class="log">
+      <div class="me"><div class="meta">Sir · 11:32</div>Bau mir den Search-Console-Bericht für parissis-taxi.de und schick ihn mir morgen früh.</div>
+      <div class="him"><div class="meta">Jarvis · 11:32</div>Mach ich, Sir. Ich lese die letzten 28 Tage aus der Search Console, lege den Bericht im Vault ab und plane den Versand für morgen um 7:30 Uhr.<br><span class="tie"><i></i>Aufgabe angelegt: Search-Console-Bericht</span></div>
+      <div class="me"><div class="meta">Sir · 11:40</div>Und im Lead-Tool ist der CSV-Export kaputt, Umlaute kommen falsch an.</div>
+      <div class="him"><div class="meta">Jarvis · 11:40</div>Gefunden: Der Export schreibt Latin-1 statt UTF-8. Ich repariere das in einem eigenen Branch und melde mich, sobald die Tests grün sind.<br><span class="tie"><i></i>Coding-Job läuft: CSV-Export reparieren</span></div>
+    </div>
+    <div class="compose"><div class="field">Sag Jarvis, was zu tun ist</div><span class="circ"><svg class="i"><use href="#mic"/></svg></span><span class="go">Senden</span></div>
+  </section>
+  <section class="work">
+    <h2>Aufträge <span>Beispieldaten</span></h2>
+    <div class="plate ask"><svg class="c tl"><use href="#x"/></svg><svg class="c br"><use href="#x"/></svg><small>Freigabe nötig · Risiko hoch · 11:41</small><h3>Blogbeitrag „Flughafentransfer München“ veröffentlichen</h3><p>vercel_deploy für parissis-taxi.de in Produktion, angefragt vom Zeitplaner</p><div class="btns"><span class="btn p">Freigeben</span><span class="btn s">Ablehnen</span></div></div>
+    <div class="jobs">
+      <div class="job"><div class="row"><b>CSV-Export reparieren</b><span>pje-sales-ai · 7 min</span></div><div class="dots"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="p"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="step">Schritt 4 von 6 · Tests laufen</div></div>
+      <div class="job"><div class="row"><b>Search-Console-Bericht</b><span>Aufgabe · 2 min</span></div><div class="dots"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="p"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="step">Schritt 3 von 5 · Bericht schreiben</div></div>
+      <div class="job"><div class="row"><b>Shell-Allowlist erweitern</b><span>Fertig 11:20</span></div><div class="step">Ausgeliefert nach main, 37 Tests grün</div></div>
+      <div class="job"><div class="row"><b>Backup prüfen</b><span>Geplant 02:00</span></div><div class="step">Nächtlicher Dump von Datenbank, Vault und Konfiguration</div></div>
+    </div>
+  </section>
+</div>
+</body></html>

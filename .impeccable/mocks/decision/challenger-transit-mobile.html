@@ -1,0 +1,53 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Liniennetz · Handy</title>
+<link href="https://fonts.googleapis.com/css2?family=Fira+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--night:#0B1230;--deep:#070D24;--porc:#F2EFE6;--ink:#0B1230;--dim:#525A75;--pdim:#AEB4C8;--red:#E21D2D;--blue:#1E5BFF;--amber:#FFC20E;--green:#22B14C}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:390px;height:844px;overflow:hidden}
+body{font-family:"Fira Sans",sans-serif;background:var(--night);color:var(--porc);font-size:15px;line-height:1.45;display:flex;flex-direction:column}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sb{height:30px;padding:8px 22px 0;font-size:13px;font-weight:600;display:flex;justify-content:space-between}
+.app{display:flex;align-items:center;padding:10px 12px 0 20px}.app b{font-size:22px;font-weight:600}.app span{font-size:13px;color:var(--pdim);margin-left:10px}
+.pw{margin-left:auto;width:44px;height:44px;border-radius:50%;background:var(--red);color:#fff;display:grid;place-items:center}
+svg.map{width:350px;height:250px;margin:14px 20px 0;overflow:visible}
+.map text{font-family:"Fira Sans";font-size:12.5px;fill:var(--porc)}.map text.b{font-weight:600}
+.wait{transform-box:fill-box;transform-origin:center;animation:wait 1.6s cubic-bezier(.16,1,.3,1) infinite}
+@keyframes wait{from{transform:scale(1);opacity:.9}to{transform:scale(2.1);opacity:0}}
+.sheet{flex:1;background:var(--porc);color:var(--ink);border-radius:20px 20px 0 0;margin-top:14px;padding:10px 16px 0;display:flex;flex-direction:column;min-height:0}
+.grab{width:40px;height:4px;border-radius:2px;background:#C9C4B6;margin:0 auto 12px}
+.ask{display:flex;align-items:center;gap:12px;padding:12px 14px;border:2px solid var(--ink);border-radius:12px}
+.ask .ring{width:24px;height:24px;border-radius:50%;border:4px solid var(--ink);background:#fff;box-shadow:0 0 0 4px var(--amber);flex:none}
+.ask div{flex:1}.ask small{font-size:12px;color:#9A1B14;font-weight:600}.ask b{display:block;font-size:14.5px;line-height:1.25}
+.btn{height:44px;padding:0 16px;border-radius:22px;background:var(--ink);color:#fff;font-weight:600;font-size:14px;display:grid;place-items:center}
+.log{flex:1;display:flex;flex-direction:column;gap:12px;padding-top:14px;min-height:0;overflow:hidden}
+.me{align-self:flex-end;max-width:280px;text-align:right}.meta{font-size:12px;color:var(--dim)}
+.badge{display:inline-flex;align-items:center;gap:8px;margin-top:6px;font-size:13px;font-weight:600}
+.badge i{font-style:normal;height:22px;min-width:28px;border-radius:4px;display:grid;place-items:center;font-size:12px;background:var(--blue);color:#fff}
+.compose{display:flex;gap:10px;padding:10px 0 12px}
+.field{flex:1;height:52px;border-radius:26px;border:2px solid var(--ink);display:flex;align-items:center;padding:0 18px;color:var(--dim);font-size:15.5px}
+.mic{width:52px;height:52px;border-radius:50%;background:var(--ink);color:var(--porc);display:grid;place-items:center}
+.tabs{height:70px;background:var(--deep);display:grid;grid-template-columns:repeat(4,1fr);color:var(--pdim);font-size:12.5px;padding-bottom:8px}
+.tabs a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.tabs a::before{content:"";width:10px;height:10px;border-radius:50%;border:2px solid #3A4466}.tabs a.on{color:#fff;font-weight:600}.tabs a.on::before{border-color:#fff;box-shadow:0 0 0 3px var(--blue)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<svg style="display:none"><symbol id="mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol><symbol id="pwr" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></symbol></svg>
+<div class="sb"><span>11:42</span><span>5G · 82 %</span></div>
+<div class="app"><b>Aufträge</b><span>Beispieldaten</span><span class="pw"><svg class="i"><use href="#pwr"/></svg></span></div>
+<svg class="map" viewBox="0 0 350 250">
+  <path d="M0 40H190L230 80H350" stroke="var(--green)" stroke-width="8" fill="none" stroke-linejoin="round"/>
+  <path d="M0 130H120L160 170H350" stroke="var(--blue)" stroke-width="8" fill="none" stroke-linejoin="round"/>
+  <path d="M0 230H350" stroke="var(--amber)" stroke-width="8" fill="none"/>
+  <g fill="#fff" stroke="var(--night)" stroke-width="3"><circle cx="342" cy="80" r="7"/><circle cx="342" cy="170" r="7"/><circle cx="342" cy="230" r="7"/></g>
+  <circle class="wait" cx="180" cy="230" r="11" fill="none" stroke="var(--amber)" stroke-width="3"/><circle cx="180" cy="230" r="11" fill="#fff" stroke="var(--night)" stroke-width="4"/>
+  <circle r="6" fill="#fff" stroke="var(--night)" stroke-width="3"><animateMotion dur="5s" repeatCount="indefinite" keyPoints="0;1;0" keyTimes="0;.5;1" calcMode="spline" keySplines=".65 0 .35 1;.65 0 .35 1" path="M130 40H180"/></circle>
+  <circle r="6" fill="#fff" stroke="var(--night)" stroke-width="3"><animateMotion dur="6s" repeatCount="indefinite" keyPoints="0;1;0" keyTimes="0;.5;1" calcMode="spline" keySplines=".65 0 .35 1;.65 0 .35 1" path="M96 130H120L146 156"/></circle>
+  <text x="0" y="22" class="b">A2 Search-Console-Bericht</text><text x="0" y="112" class="b">C7 CSV-Export · Tests</text><text x="0" y="212" class="b">Z3 Blogbeitrag</text><text x="156" y="212">hält an der Freigabe</text>
+</svg>
+<section class="sheet"><span class="grab"></span>
+  <div class="ask"><span class="ring"></span><div><small>Freigabe · Risiko hoch</small><b>Blogbeitrag auf parissis-taxi.de veröffentlichen</b></div><span class="btn">Prüfen</span></div>
+  <div class="log"><div class="me"><div class="meta">Sir · 11:40</div>Und im Lead-Tool ist der CSV-Export kaputt.</div><div><div class="meta">Jarvis · 11:40</div>Gefunden: Latin-1 statt UTF-8. Ich repariere das und melde mich, sobald die Tests grün sind.<br><span class="badge"><i>C7</i>CSV-Export reparieren</span></div></div>
+  <div class="compose"><div class="field">Sag Jarvis, was zu tun ist</div><span class="mic"><svg class="i"><use href="#mic"/></svg></span></div>
+</section>
+<nav class="tabs"><a>Gespräch</a><a class="on">Aufträge</a><a>Freigaben</a><a>Mehr</a></nav>
+</body></html>

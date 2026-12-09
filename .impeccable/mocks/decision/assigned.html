@@ -1,0 +1,123 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Sichtkartei · Desktop</title>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--karton:#ECEDE6;--tray:#E1E3DA;--card:#FCFCF9;--tinte:#1F2A5C;--ink:#1A2142;--dim:#596083;--line:rgba(31,42,92,.14);--signal:#FF6A2B;--wait:#D9971A;--alarm:#C8342A}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1440px;height:900px;overflow:hidden}
+body{font-family:"Schibsted Grotesk",sans-serif;background:var(--karton);color:var(--ink);display:grid;grid-template-columns:232px 1fr 440px;font-size:15px;line-height:1.5}
+::selection{background:#FFD3BF}
+svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.rail{background:var(--tinte);color:#E9EBF5;display:flex;flex-direction:column;padding:30px 0 22px}
+.mark{font-weight:700;font-size:17px;letter-spacing:.06em;padding:0 26px 34px}
+.nav{display:flex;flex-direction:column;gap:2px}.nav+.nav{margin-top:22px}
+.nav a{display:flex;align-items:center;gap:12px;height:40px;padding:0 22px 0 26px;color:rgba(233,235,245,.74);text-decoration:none;font-size:14.5px}
+.nav a.on{background:var(--karton);color:var(--ink);font-weight:700;margin-left:12px;padding-left:14px;border-radius:8px 0 0 8px}
+.n{margin-left:auto;font-size:12px;min-width:22px;height:20px;padding:0 5px;border-radius:4px;display:grid;place-items:center;background:rgba(255,255,255,.14)}
+.on .n{background:rgba(31,42,92,.1)}
+.n.w{background:repeating-linear-gradient(135deg,#E3A21A 0 4px,#F4CD6A 4px 8px);color:#2A1C00;font-weight:700}
+.foot{margin-top:auto;padding:0 22px 0 26px;display:flex;flex-direction:column;gap:14px;font-size:13px;color:rgba(233,235,245,.7)}
+.who{display:flex;align-items:center;gap:10px}.who b{color:#fff;font-weight:700}
+.dot{width:8px;height:8px;border-radius:50%;background:#6FD39B}
+.kill{display:flex;align-items:center;justify-content:center;gap:8px;height:42px;border-radius:6px;background:var(--alarm);color:#fff;font-weight:700;font-size:14px}
+.main{display:flex;flex-direction:column;padding:30px 44px 26px;min-width:0}
+.head{display:flex;align-items:baseline;gap:16px}
+.head h1{font-size:28px;font-weight:700;letter-spacing:-.015em}
+.span{color:var(--dim);font-size:14px}
+.edges{position:relative;height:44px;margin:22px 0 10px}
+.edges i{position:absolute;left:0;right:0;height:24px;border-radius:6px 6px 0 0;background:var(--card);border:1px solid var(--line);border-bottom:0}
+.edges i:nth-child(1){top:0;left:28px;right:28px;opacity:.55}.edges i:nth-child(2){top:10px;left:14px;right:14px;opacity:.8}.edges i:nth-child(3){top:20px}
+.edges span{position:absolute;top:24px;left:18px;font-size:12.5px;color:var(--dim)}
+.log{display:flex;flex-direction:column;gap:18px;flex:1;min-height:0}
+.me{align-self:flex-end;max-width:470px;text-align:right}
+.meta{font-size:12.5px;color:var(--dim);margin-bottom:3px}
+.card{position:relative;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:16px 20px 18px;box-shadow:0 1px 0 rgba(31,42,92,.05),0 18px 30px -24px rgba(31,42,92,.45);max-width:600px}
+.card .meta{display:flex;gap:12px}.card .meta b{color:var(--ink);font-weight:700}
+.link{display:flex;align-items:center;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:14px;color:var(--dim)}
+.link b{color:var(--ink)}
+.rider{position:absolute;top:-9px;width:12px;height:10px;border-radius:3px 3px 0 0;background:var(--signal)}
+.new{animation:lift .9s cubic-bezier(.16,1,.3,1) .4s both}
+@keyframes lift{from{transform:translateY(46px);opacity:0}to{transform:none;opacity:1}}
+.composer{position:relative;margin-top:auto;background:var(--card);border:1px solid var(--line);border-radius:8px 8px 6px 6px;padding:16px 16px 16px 22px;display:flex;align-items:center;gap:16px;box-shadow:0 -12px 30px -26px rgba(31,42,92,.6)}
+.composer .rider{left:22px;width:auto;height:auto;top:-13px;padding:2px 8px;font-size:12px;font-weight:700;color:#2B1100;border-radius:4px 4px 0 0}
+.said{flex:1;font-size:17px;white-space:nowrap;overflow:hidden}
+.said em{font-style:normal;color:var(--dim)}
+.caret{display:inline-block;width:2px;height:20px;background:var(--signal);vertical-align:-4px;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+.mic{position:relative;width:48px;height:48px;border-radius:50%;background:var(--signal);color:#fff;display:grid;place-items:center}
+.mic::before{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid var(--signal);animation:ring 1.6s cubic-bezier(.16,1,.3,1) infinite}
+@keyframes ring{from{transform:scale(.85);opacity:.9}to{transform:scale(1.25);opacity:0}}
+.ghost{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:var(--dim)}
+.kartei{background:var(--tray);border-left:1px solid var(--line);padding:30px 28px 24px;display:flex;flex-direction:column;gap:18px}
+.kartei h2{font-size:22px;font-weight:700;letter-spacing:-.01em}
+.tabs{display:flex;gap:4px;background:rgba(31,42,92,.07);border-radius:7px;padding:3px;font-size:13px}
+.tabs span{padding:5px 10px;border-radius:5px;color:var(--dim)}.tabs .on{background:var(--card);color:var(--ink);font-weight:700;box-shadow:0 1px 2px rgba(31,42,92,.15)}
+.ask{position:relative;background:var(--card);border-radius:6px;padding:20px 20px 18px;box-shadow:0 2px 0 rgba(31,42,92,.06),0 24px 40px -26px rgba(31,42,92,.55);border:1px solid var(--line);animation:up .8s cubic-bezier(.16,1,.3,1) both}
+@keyframes up{from{transform:translateY(18px) rotate(-.6deg)}to{transform:none}}
+.ask .rider{left:20px;width:46px;background:repeating-linear-gradient(135deg,#E3A21A 0 5px,#F4CD6A 5px 10px);background-size:28px 10px;animation:stripes 1.2s linear infinite}
+@keyframes stripes{to{background-position:28px 0}}
+.ask h3{font-size:18px;line-height:1.3;font-weight:700;margin:6px 0 6px;letter-spacing:-.01em}
+.ask p{font-size:13.5px;color:var(--dim)}
+.btns{display:flex;gap:10px;margin-top:16px}
+.btn{height:40px;padding:0 18px;border-radius:6px;display:inline-flex;align-items:center;font-weight:700;font-size:14px}
+.btn.p{background:var(--tinte);color:#fff}.btn.s{border:1px solid rgba(31,42,92,.28)}
+.edge{position:relative;background:var(--card);border:1px solid var(--line);border-radius:6px 6px 0 0;padding:14px 18px 12px;margin-top:-6px;box-shadow:0 -1px 0 rgba(31,42,92,.04)}
+.edge:first-of-type{margin-top:0}
+.row{display:flex;justify-content:space-between;gap:12px}.row b{font-weight:700;font-size:15px}.row span{font-size:12.5px;color:var(--dim)}
+.scale{position:relative;height:30px;margin-top:10px;border-top:1px solid rgba(31,42,92,.2);display:grid;grid-template-columns:repeat(5,1fr);font-size:11.5px;color:var(--dim)}
+.scale span{border-left:1px solid rgba(31,42,92,.2);padding:6px 0 0 6px;height:30px}
+.scale .rider{top:-15px;width:12px;height:14px;border-radius:3px 3px 0 0;margin-left:-6px}
+.run{animation:creep 7s cubic-bezier(.65,0,.35,1) infinite alternate}
+@keyframes creep{from{left:52%}to{left:59%}}
+.done{background:var(--ink)}.queued{background:var(--card);border:2px solid var(--ink);border-bottom:0}
+.small{font-size:12.5px;color:var(--dim)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<svg style="display:none"><symbol id="mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol><symbol id="clip" viewBox="0 0 24 24"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l8.6-8.6a4 4 0 0 1 5.7 5.7l-8.6 8.6a2 2 0 0 1-2.8-2.8l8.5-8.5"/></symbol><symbol id="pwr" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></symbol></svg>
+<aside class="rail">
+  <div class="mark">J.A.R.V.I.S.</div>
+  <nav class="nav"><a class="on">Gespräch</a><a>Aufträge<span class="n">3</span></a><a>Freigaben<span class="n w">1</span></a><a>Zeitplaner</a><a>Gedächtnis</a></nav>
+  <nav class="nav"><a>Kundensuche</a><a>Social Media</a><a>WhatsApp</a><a>System</a></nav>
+  <div class="foot">
+    <div class="who"><span class="dot"></span><span><b>Jarvis</b> · Sonnet 5.5</span></div>
+    <div>Mac Studio verbunden</div>
+    <div class="kill"><svg class="i"><use href="#pwr"/></svg>Not-Aus</div>
+  </div>
+</aside>
+<main class="main">
+  <div class="head"><h1>Gespräch</h1><span class="span">Heute, 09:12 bis 11:41 · 3 Aufträge</span></div>
+  <div class="edges"><i></i><i></i><i></i><span>14 ältere Karten</span></div>
+  <div class="log">
+    <div class="me"><div class="meta">Sir · 11:32</div>Bau mir den Search-Console-Bericht für parissis-taxi.de und schick ihn mir morgen früh.</div>
+    <div class="card"><div class="meta"><b>K 0412</b><span>11:32</span><span>Jarvis</span></div>Mach ich, Sir. Ich lese die letzten 28 Tage aus der Search Console, lege den Bericht im Vault ab und plane den Versand für morgen um 7:30 Uhr.
+      <div class="link"><span class="rider" style="position:static;width:10px;height:12px;border-radius:2px;background:var(--ink)"></span><span>Aufgabe angelegt: <b>Search-Console-Bericht</b></span></div></div>
+    <div class="me"><div class="meta">Sir · 11:40</div>Und im Lead-Tool ist der CSV-Export kaputt, Umlaute kommen falsch an.</div>
+    <div class="card new"><span class="rider" style="left:68%"></span><div class="meta"><b>K 0413</b><span>11:40</span><span>Jarvis</span></div>Gefunden: Der Export schreibt Latin-1 statt UTF-8. Ich repariere das in einem eigenen Branch und melde mich, sobald die Tests grün sind.
+      <div class="link"><span class="rider" style="position:static;width:10px;height:12px;border-radius:2px"></span><span>Coding-Job läuft: <b>CSV-Export reparieren</b></span></div></div>
+  </div>
+  <div class="composer"><span class="rider">Hört zu</span>
+    <div class="said">und erinner mich um drei an den Rückruf bei <em>Parissis</em><span class="caret"></span></div>
+    <span class="ghost"><svg class="i"><use href="#clip"/></svg></span>
+    <span class="mic"><svg class="i"><use href="#mic"/></svg></span>
+  </div>
+</main>
+<section class="kartei">
+  <div class="row" style="align-items:center"><h2>Aufträge</h2><span class="small">Beispieldaten</span></div>
+  <div class="tabs"><span class="on">Alle 4</span><span>Laufen 2</span><span>Warten 1</span><span>Geplant 1</span></div>
+  <div class="ask"><span class="rider"></span>
+    <div class="row"><span>Freigabe nötig · Risiko hoch</span><span>11:41</span></div>
+    <h3>Blogbeitrag „Flughafentransfer München“ auf parissis-taxi.de veröffentlichen</h3>
+    <p>vercel_deploy in Produktion, angefragt vom Zeitplaner</p>
+    <div class="btns"><span class="btn p">Freigeben</span><span class="btn s">Ablehnen</span></div>
+  </div>
+  <div>
+    <div class="edge"><div class="row"><b>CSV-Export reparieren</b><span>pje-sales-ai · 7 min</span></div>
+      <div class="scale"><span>Plan</span><span>Code</span><span>Tests</span><span>Review</span><span>Ausliefern</span><i class="rider run"></i></div></div>
+    <div class="edge"><div class="row"><b>Search-Console-Bericht</b><span>Aufgabe · 2 min</span></div>
+      <div class="scale"><span>Lesen</span><span>Auswerten</span><span>Schreiben</span><span>Ablegen</span><span>Versand</span><i class="rider run" style="animation-duration:9s;left:46%"></i></div></div>
+    <div class="edge"><div class="row"><b>Shell-Allowlist erweitern</b><span>Fertig 11:20</span></div>
+      <div class="scale"><span>Plan</span><span>Code</span><span>Tests</span><span>Review</span><span>Ausliefern</span><i class="rider done" style="left:96%"></i></div></div>
+    <div class="edge"><div class="row"><b>Backup prüfen</b><span>Geplant 02:00</span></div>
+      <div class="scale"><span>Dump</span><span>Verschlüsseln</span><span>Ablegen</span><span>Prüfen</span><span>Aufräumen</span><i class="rider queued" style="left:2%"></i></div></div>
+  </div>
+</section>
+</body></html>

@@ -10,7 +10,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../core/theme.dart';
 import '../../state/live_model.dart';
 import '../../state/providers.dart';
-import '../widgets/core_orb.dart';
+import '../widgets/voice_presence.dart';
 import '../widgets/hud.dart';
 
 /// First launch: pair with the Mac (QR from `jarvisctl mobile-pair`) and watch the core ignite. Afterwards the
@@ -135,7 +135,7 @@ class _PairScreenState extends ConsumerState<PairScreen> {
   Widget _center(String text) => Center(
         key: ValueKey(text),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const CoreOrb(mode: Mode.thinking, size: 220),
+          const VoicePresence(mode: Mode.thinking, size: 220),
           Text(text, style: J.mono(13, color: J.cyan)),
         ]),
       );
@@ -291,7 +291,7 @@ class _IgniteState extends State<_Ignite> with SingleTickerProviderStateMixin {
             opacity: CurvedAnimation(parent: _c, curve: const Interval(0, 0.4, curve: Curves.easeOut)),
             child: ScaleTransition(
               scale: Tween(begin: 0.6, end: 1.0).animate(CurvedAnimation(parent: _c, curve: J.settle)),
-              child: CoreOrb(mode: Mode.speaking, level: _level, size: 320, ringing: true),
+              child: VoicePresence(mode: Mode.speaking, level: _level, size: 320, ringing: true),
             ),
           ),
           FadeTransition(

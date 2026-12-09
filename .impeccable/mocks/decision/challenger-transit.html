@@ -1,0 +1,85 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Liniennetz · Desktop</title>
+<link href="https://fonts.googleapis.com/css2?family=Fira+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--night:#0B1230;--deep:#070D24;--porc:#F2EFE6;--ink:#0B1230;--dim:#525A75;--pdim:#AEB4C8;--red:#E21D2D;--blue:#1E5BFF;--amber:#FFC20E;--green:#22B14C}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1440px;height:900px;overflow:hidden}
+body{font-family:"Fira Sans",sans-serif;background:var(--night);color:var(--porc);display:grid;grid-template-columns:220px 600px 1fr;font-size:15px;line-height:1.5}
+::selection{background:var(--amber);color:var(--ink)}
+svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.rail{background:var(--deep);padding:30px 0 22px;display:flex;flex-direction:column}
+.mark{font-weight:600;font-size:15px;letter-spacing:.07em;padding:0 24px 34px}
+.nav{display:flex;flex-direction:column}.nav+.nav{margin-top:22px}
+.nav a{display:flex;align-items:center;gap:12px;height:40px;padding:0 24px;color:var(--pdim);font-size:14.5px}
+.nav a::before{content:"";width:10px;height:10px;border-radius:50%;border:2px solid #3A4466}
+.nav a.on{color:#fff;font-weight:600}.nav a.on::before{border-color:#fff;background:var(--night);box-shadow:-14px 0 0 -3px var(--blue)}
+.n{margin-left:auto;font-size:12.5px}.n.w{color:var(--amber);font-weight:600}
+.kill{margin:auto 24px 0;height:42px;border-radius:21px;background:var(--red);color:#fff;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
+.talk{background:var(--porc);color:var(--ink);padding:32px 40px 26px;display:flex;flex-direction:column}
+h1{font-size:28px;font-weight:600;letter-spacing:-.01em}
+.span{color:var(--dim);font-size:14px;margin-top:2px;padding-bottom:20px;border-bottom:2px solid var(--ink)}
+.log{flex:1;display:flex;flex-direction:column;gap:20px;padding-top:24px}
+.me{align-self:flex-end;max-width:400px;text-align:right}
+.meta{font-size:12.5px;color:var(--dim);margin-bottom:2px}
+.him{max-width:470px}
+.badge{display:inline-flex;align-items:center;gap:10px;margin-top:10px;font-size:13.5px;font-weight:600}
+.badge i{font-style:normal;min-width:30px;height:24px;border-radius:4px;display:grid;place-items:center;color:var(--ink);font-size:12.5px;padding:0 5px}
+.compose{display:flex;gap:10px;align-items:center}
+.field{flex:1;height:52px;border-radius:26px;border:2px solid var(--ink);display:flex;align-items:center;padding:0 20px;font-size:16px;color:var(--dim)}
+.mic{width:52px;height:52px;border-radius:50%;background:var(--ink);color:var(--porc);display:grid;place-items:center}
+.net{padding:32px 40px 26px;display:flex;flex-direction:column}
+.net .top{display:flex;justify-content:space-between;align-items:baseline}
+.net h2{font-size:28px;font-weight:600;letter-spacing:-.01em}
+.net .top span{font-size:12.5px;color:var(--pdim)}
+.seg{display:flex;gap:4px;margin-top:14px;font-size:13px}.seg span{padding:6px 12px;border-radius:15px;color:var(--pdim);border:1px solid #2A3459}.seg .on{background:var(--porc);color:var(--ink);font-weight:600;border-color:var(--porc)}
+svg.map{width:540px;height:470px;margin-top:26px;overflow:visible}
+.map text{font-family:"Fira Sans";font-size:13px;fill:var(--porc)}
+.map text.b{font-weight:600}
+.wait{transform-box:fill-box;transform-origin:center;animation:wait 1.6s cubic-bezier(.16,1,.3,1) infinite}
+@keyframes wait{from{transform:scale(1);opacity:.9}to{transform:scale(2.1);opacity:0}}
+.ask{margin-top:auto;background:var(--porc);color:var(--ink);border-radius:10px;padding:18px 20px;display:flex;gap:18px;align-items:center}
+.ask .ring{width:30px;height:30px;border-radius:50%;border:5px solid var(--ink);background:#fff;flex:none;box-shadow:0 0 0 5px var(--amber)}
+.ask small{font-size:12.5px;color:#9A1B14;font-weight:600}.ask h3{font-size:16px;font-weight:600;line-height:1.3}.ask p{font-size:13px;color:var(--dim)}
+.btns{display:flex;gap:8px;margin-left:auto}.btn{height:40px;padding:0 16px;border-radius:20px;display:flex;align-items:center;font-weight:600;font-size:14px;white-space:nowrap}
+.btn.p{background:var(--ink);color:#fff}.btn.s{border:2px solid var(--ink)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<svg style="display:none"><symbol id="mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol><symbol id="pwr" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></symbol></svg>
+<aside class="rail">
+  <div class="mark">J.A.R.V.I.S.</div>
+  <nav class="nav"><a class="on">Gespräch</a><a>Aufträge<span class="n">3</span></a><a>Freigaben<span class="n w">1</span></a><a>Zeitplaner</a><a>Gedächtnis</a></nav>
+  <nav class="nav"><a>Kundensuche</a><a>Social Media</a><a>WhatsApp</a><a>System</a></nav>
+  <div class="kill"><svg class="i"><use href="#pwr"/></svg>Not-Aus</div>
+</aside>
+<main class="talk">
+  <h1>Gespräch</h1><div class="span">Heute, 09:12 bis 11:41 · Jarvis · Sonnet 5.5</div>
+  <div class="log">
+    <div class="me"><div class="meta">Sir · 11:32</div>Bau mir den Search-Console-Bericht für parissis-taxi.de und schick ihn mir morgen früh.</div>
+    <div class="him"><div class="meta">Jarvis · 11:32</div>Mach ich, Sir. Ich lese die letzten 28 Tage aus der Search Console, lege den Bericht im Vault ab und plane den Versand für morgen um 7:30 Uhr.<br><span class="badge"><i style="background:var(--green)">A2</i>Search-Console-Bericht</span></div>
+    <div class="me"><div class="meta">Sir · 11:40</div>Und im Lead-Tool ist der CSV-Export kaputt, Umlaute kommen falsch an.</div>
+    <div class="him"><div class="meta">Jarvis · 11:40</div>Gefunden: Der Export schreibt Latin-1 statt UTF-8. Ich repariere das in einem eigenen Branch und melde mich, sobald die Tests grün sind.<br><span class="badge"><i style="background:var(--blue);color:#fff">C7</i>CSV-Export reparieren</span></div>
+  </div>
+  <div class="compose"><div class="field">Sag Jarvis, was zu tun ist</div><span class="mic"><svg class="i"><use href="#mic"/></svg></span></div>
+</main>
+<section class="net">
+  <div class="top"><h2>Aufträge</h2><span>Beispieldaten</span></div>
+  <div class="seg"><span class="on">Alle 4</span><span>Laufen 2</span><span>Warten 1</span><span>Geplant 1</span></div>
+  <svg class="map" viewBox="0 0 540 470">
+    <path d="M0 70H300L360 130H520" stroke="var(--green)" stroke-width="9" fill="none" stroke-linejoin="round"/>
+    <path d="M0 240H200L260 300H520" stroke="var(--blue)" stroke-width="9" fill="none" stroke-linejoin="round"/>
+    <path d="M0 410H520" stroke="var(--amber)" stroke-width="9" fill="none"/>
+    <g fill="var(--porc)"><rect x="38" y="58" width="4" height="12"/><rect x="128" y="58" width="4" height="12"/><rect x="218" y="58" width="4" height="12"/><rect x="418" y="130" width="4" height="12"/>
+      <rect x="38" y="228" width="4" height="12"/><rect x="108" y="228" width="4" height="12"/><rect x="178" y="228" width="4" height="12"/><rect x="368" y="300" width="4" height="12"/>
+      <rect x="58" y="398" width="4" height="12"/><rect x="148" y="398" width="4" height="12"/></g>
+    <g fill="#fff" stroke="var(--night)" stroke-width="4"><circle cx="520" cy="130" r="9"/><circle cx="520" cy="300" r="9"/><circle cx="520" cy="410" r="9"/></g>
+    <circle class="wait" cx="270" cy="410" r="14" fill="none" stroke="var(--amber)" stroke-width="3"/>
+    <circle cx="270" cy="410" r="14" fill="#fff" stroke="var(--night)" stroke-width="5"/>
+    <circle r="7" fill="#fff" stroke="var(--night)" stroke-width="3"><animateMotion dur="5s" repeatCount="indefinite" keyPoints="0;1;0" keyTimes="0;.5;1" calcMode="spline" keySplines=".65 0 .35 1;.65 0 .35 1" path="M220 70H290"/></circle>
+    <circle r="7" fill="#fff" stroke="var(--night)" stroke-width="3"><animateMotion dur="6s" repeatCount="indefinite" keyPoints="0;1;0" keyTimes="0;.5;1" calcMode="spline" keySplines=".65 0 .35 1;.65 0 .35 1" path="M180 240H200L236 276"/></circle>
+    <text x="0" y="40" class="b">A2 Search-Console-Bericht</text><text x="36" y="96">Lesen</text><text x="112" y="96">Auswerten</text><text x="200" y="96">Schreiben</text><text x="396" y="164">Ablegen</text><text x="490" y="164">Versand</text>
+    <text x="0" y="210" class="b">C7 CSV-Export reparieren · 7 min</text><text x="30" y="266">Plan</text><text x="98" y="266">Code</text><text x="168" y="266">Tests</text><text x="350" y="334">Review</text><text x="500" y="334">Live</text>
+    <text x="0" y="380" class="b">Z3 Blogbeitrag Flughafentransfer</text><text x="40" y="436">Entwurf</text><text x="136" y="436">Bilder</text><text x="244" y="446" class="b">Freigabe</text><text x="508" y="440">Live</text>
+  </svg>
+  <div class="ask"><span class="ring"></span><div><small>Hält am Umsteigering · Risiko hoch</small><h3>Blogbeitrag auf parissis-taxi.de veröffentlichen</h3><p>vercel_deploy in Produktion, 11:41</p></div><div class="btns"><span class="btn p">Freigeben</span><span class="btn s">Ablehnen</span></div></div>
+</section>
+</body></html>

@@ -11,7 +11,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../core/theme.dart';
 import '../../state/live_model.dart';
 import '../../state/providers.dart';
-import '../widgets/core_orb.dart';
+import '../widgets/voice_presence.dart';
 import '../widgets/hud.dart';
 
 /// Endpoint types from androidx.core.telecom.CallEndpointCompat.
@@ -119,7 +119,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
                 child: const SizedBox.square(dimension: J.hit, child: Icon(Icons.keyboard_arrow_down_rounded, color: J.text2)),
               ),
               const Spacer(),
-              if (c.endpoint != null) Text((c.endpoint!['name'] as String).toUpperCase(), style: J.caps),
+              if (c.endpoint != null) Text(c.endpoint!['name'] as String, style: J.caps),
               const SizedBox(width: J.s4),
             ]),
           ),
@@ -133,7 +133,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
                 child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
               Hero(
                 tag: 'core',
-                child: CoreOrb(
+                child: VoicePresence(
                   mode: ended ? Mode.idle : Mode.calling,
                   level: _level,
                   size: math.min(orb, math.max(_minOrb, box.maxHeight - _chromeHeight(context, c))),
@@ -141,7 +141,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
                   warn: false,
                 ),
               ),
-              Text('J.A.R.V.I.S.', style: J.wordmark.copyWith(fontSize: 18, letterSpacing: 8)),
+              Text('Jarvis', style: J.title),
               const SizedBox(height: J.s3),
               AnimatedSwitcher(
                 duration: J.base,

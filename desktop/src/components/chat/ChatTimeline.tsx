@@ -2,7 +2,6 @@
 // the "Gedankenprozess" of every answer and system notes – all from the ordered timeline (lib/timeline.ts).
 import {
   Brain,
-  Check,
   ChevronRight,
   CircleSlash,
   ClipboardList,
@@ -16,7 +15,6 @@ import {
   ShieldAlert,
   TriangleAlert,
   Wrench,
-  X,
 } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useMemo, useState, type ReactNode } from "react";
 import { useNow } from "../../hooks/useNow";
@@ -42,6 +40,7 @@ import {
   type ToolSpan,
 } from "../../lib/timeline";
 import { useApp } from "../../store/app";
+import { StatusRing } from "../StatusRing";
 import { Markdown } from "../Markdown";
 import { SentAttachments } from "./Attachments";
 import { GeneratedMedia } from "./GeneratedMedia";
@@ -110,15 +109,14 @@ const UserBubble = memo(function UserBubble({ event, compact }: { event: Timelin
       </div>
     );
   return (
-    <div className={`flex flex-col items-end gap-1 ${event.local ? "opacity-70" : ""}`}>
-      <span className="type-data px-1 text-ink-faint">Sie</span>
+    <div className={`flex flex-col items-end gap-1.5 ${event.local ? "msg-in" : ""}`}>
       {files.length > 0 && (
         <div className="max-w-[80%]">
           <SentAttachments items={files} />
         </div>
       )}
       {text && (
-        <div className="selectable max-w-[80%] rounded-2xl rounded-br-sm border border-arc-dim/40 bg-arc-deep/60 px-4 py-2.5">
+        <div className="selectable max-w-[78%] rounded-3xl bg-field px-5 py-2.5">
           <Markdown text={text} />
         </div>
       )}
@@ -187,16 +185,18 @@ const AnswerBlock = memo(
     }
     const meta = row.turn?.data;
     return (
-      <div className="flex flex-col items-start gap-1">
-        <span className="type-data flex items-center gap-2 px-1 text-arc-dim">
-          Jarvis
-          {meta?.status === "done" && meta.duration_ms !== undefined && <span className="text-ink-faint">{formatMs(meta.duration_ms)}</span>}
-        </span>
-        <div className="selectable flex w-full max-w-[min(100%,46rem)] flex-col gap-3 rounded-2xl rounded-tl-sm border border-seam bg-plate/70 px-5 py-4 max-[700px]:px-3.5">
+      <div className={`flex flex-col items-start gap-2 ${running ? "msg-in" : ""}`}>
+        <div className="selectable flex w-full flex-col gap-3">
+          <span className="sr-only">Jarvis</span>
           {process && <ThoughtProcess process={row.process} running={running} />}
           {body}
           {running && empty && <Pending />}
         </div>
+        {meta?.status === "done" && meta.duration_ms !== undefined && (
+          <span className="type-data text-2xs text-ink-faint" title="Antwortzeit">
+            {formatMs(meta.duration_ms)}
+          </span>
+        )}
       </div>
     );
   },
@@ -209,7 +209,7 @@ const AnswerBlock = memo(
 );
 
 function Pending() {
-  return <span className="flex h-6 items-center text-sm text-ink-faint">Denkt nach</span>;
+  return <span className="shimmer flex h-7 w-fit items-center text-base">Denkt nach …</span>;
 }
 
 // ------------------------------------------------------------------ tool call
@@ -225,26 +225,26 @@ function ToolCall({ event, span, compact, now }: { event: TimelineEvent<ToolData
   const detail = !d.legacy && (d.input || d.result || d.error || d.started_ts);
   const icon =
     d.status === "running" ? (
-      <Loader2 className="spin-slow size-3.5 text-arc" />
+      <StatusRing status="running" size={15} decorative />
     ) : d.status === "failed" ? (
-      <X className="size-3.5 text-alarm" />
+      <StatusRing status="error" size={15} decorative />
     ) : (
-      <Check className="size-3.5 text-arc-dim" />
+      <StatusRing status="ok" size={15} decorative />
     );
   return (
     <div className="flex flex-col gap-2">
-      <div className={`tool-call rounded-md border ${d.status === "failed" ? "border-alarm/35" : d.status === "running" ? "border-arc-dim/50" : "border-seam"}`}>
+      <div className={`tool-call rounded-xl border transition-colors ${d.status === "failed" ? "border-alarm/35" : d.status === "running" ? "border-run/45 bg-run-deep/30" : "border-seam"}`}>
         <button
           type="button"
           disabled={!detail}
           aria-expanded={detail ? open : undefined}
           onClick={() => setOpen((o) => !o)}
           title={`${d.name}: ${STATUS_LABEL[d.status]}`}
-          className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left enabled:hover:bg-plate-hi/60"
+          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left enabled:hover:bg-plate-hi/60"
         >
           {icon}
           <Wrench className="size-3 shrink-0 text-ink-faint" aria-hidden />
-          <span className="type-data min-w-0 truncate text-ink">{d.name}</span>
+          <span className={`tool-name min-w-0 truncate text-[0.8125rem] ${d.status === "running" ? "shimmer" : "text-ink"}`}>{d.name}</span>
           <span className="sr-only">{STATUS_LABEL[d.status]}</span>
           {span?.parallel && <span className="text-2xs text-ink-faint">parallel</span>}
           {d.via === "approval" && <span className="text-2xs text-ink-faint">nach Freigabe</span>}
@@ -252,7 +252,7 @@ function ToolCall({ event, span, compact, now }: { event: TimelineEvent<ToolData
             {span && !compact && (
               <span className="tool-track" aria-hidden>
                 <span
-                  className={`tool-track__bar ${d.status === "failed" ? "bg-alarm/70" : d.status === "running" ? "bg-arc" : "bg-arc-dim"}`}
+                  className={`tool-track__bar ${d.status === "failed" ? "bg-alarm/70" : d.status === "running" ? "bg-run" : "bg-ink-faint"}`}
                   style={{ left: `${span.offset * 100}%`, width: `${span.width * 100}%` }}
                 />
               </span>
@@ -330,21 +330,27 @@ function ThoughtProcess({ process, running, compact = false }: { process: Timeli
   const reasoning = hasModelReasoning(process);
   const steps = process.filter((p) => p.data.step !== "summary").length;
   return (
-    <div className={`thought rounded-md ${open ? "border border-seam bg-void/40" : ""}`}>
+    <div className={`thought rounded-xl ${open ? "border border-seam bg-hull/60" : ""}`}>
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs text-ink-dim hover:text-ink"
+        className="flex w-full min-w-0 items-center gap-2 rounded-xl px-1 py-1 text-left text-sm text-ink-dim hover:text-ink"
       >
         <ChevronRight className={`size-3.5 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} />
-        <Brain className={`size-3.5 shrink-0 ${running ? "text-arc" : "text-ink-faint"}`} />
-        <span className="shrink-0">Gedankenprozess</span>
+        <Brain className={`size-4 shrink-0 ${running ? "text-ink" : "text-ink-faint"}`} />
+        {running ? (
+          <span className="shrink-0">
+            <span className="shimmer">Denkt nach</span>
+            <span className="sr-only"> Gedankenprozess</span>
+          </span>
+        ) : (
+          <span className="shrink-0">Gedankenprozess</span>
+        )}
         {steps > 0 && <span className="shrink-0 text-ink-faint">{steps} Schritt{steps === 1 ? "" : "e"}</span>}
         {live && (
           <span className="flex min-w-0 items-center gap-1.5 text-ink-faint">
-            <span className="live-dot" aria-hidden />
-            <span className="truncate">{live.data.title}</span>
+            <span className="truncate">· {live.data.title}</span>
           </span>
         )}
       </button>

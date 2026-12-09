@@ -30,7 +30,7 @@ class Caps extends StatelessWidget {
   final Color? color;
   @override
   Widget build(BuildContext context) =>
-      Text(text.toUpperCase(), style: J.caps.copyWith(color: color ?? J.text3));
+      Text(text, style: J.caps.copyWith(color: color ?? J.text3));
 }
 
 class Hairline extends StatelessWidget {
@@ -74,7 +74,7 @@ class _PressableState extends State<Pressable> {
               },
         onLongPress: widget.onLongPress,
         child: AnimatedScale(
-          scale: _down ? 0.94 : 1,
+          scale: _down ? 0.96 : 1,
           duration: J.quick,
           curve: J.enter,
           child: AnimatedOpacity(opacity: enabled ? 1 : 0.4, duration: J.quick, child: widget.child),
@@ -113,9 +113,8 @@ class RingButton extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: fill ?? (active ? J.ice : Colors.transparent),
-        border: Border.all(color: fill != null ? Colors.transparent : (active ? J.ice : J.lineBright), width: 1),
-        boxShadow: fill != null ? [BoxShadow(color: fill!.withValues(alpha: 0.35), blurRadius: 24)] : null,
+        color: fill ?? (active ? J.ice : J.panel),
+        border: Border.all(color: fill != null || active ? Colors.transparent : J.line, width: 1),
       ),
       child: Center(
         child: IconTheme(
@@ -133,13 +132,13 @@ class RingButton extends StatelessWidget {
               circle,
               const SizedBox(height: J.s2),
               // shrinks with a narrow slot (small display, large system font) instead of overflowing
-              FittedBox(fit: BoxFit.scaleDown, child: Text(label!, style: J.mono(11, color: J.text2))),
+              FittedBox(fit: BoxFit.scaleDown, child: Text(label!, style: J.label.copyWith(fontSize: 13))),
             ]),
     );
   }
 }
 
-/// Text action without a box: mono caps with an underline of light.
+/// Quiet text action (ChatGPT's secondary text button): no box, the label carries it.
 class LightAction extends StatelessWidget {
   const LightAction(this.text, {super.key, this.onTap, this.color = J.cyan, this.busy = false});
   final String text;
@@ -149,14 +148,17 @@ class LightAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Pressable(
         onTap: busy ? null : onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: J.s3, horizontal: J.s1),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: J.hit),
+          padding: const EdgeInsets.symmetric(vertical: J.s2, horizontal: J.s2 + 2),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: J.panel, borderRadius: BorderRadius.circular(J.radiusPill)),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             if (busy) ...[
-              SizedBox.square(dimension: 10, child: CircularProgressIndicator(strokeWidth: 1.2, color: color)),
+              SizedBox.square(dimension: 12, child: CircularProgressIndicator(strokeWidth: 1.6, color: color)),
               const SizedBox(width: J.s2),
             ],
-            Text(text.toUpperCase(), style: J.mono(12, color: color, weight: 560, spacing: 1.8)),
+            Text(text, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: color)),
           ]),
         ),
       );
@@ -172,29 +174,38 @@ class Rail<T> extends StatelessWidget {
   final Map<T, Color>? colors;
   @override
   Widget build(BuildContext context) {
-    return Row(children: [
-      for (var i = 0; i < values.length; i++)
-        Expanded(
-          child: Pressable(
-            onTap: () => onChanged(values[i]),
-            semantics: labels[i],
-            child: AnimatedContainer(
-              duration: J.base,
-              curve: J.enter,
-              height: 36,
-              margin: EdgeInsets.only(right: i == values.length - 1 ? 0 : 4),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(J.radius),
-                color: values[i] == value ? (colors?[values[i]] ?? J.cyan).withValues(alpha: 0.14) : Colors.transparent,
-                border: Border.all(color: values[i] == value ? (colors?[values[i]] ?? J.cyan).withValues(alpha: 0.7) : J.line),
+    // segmented control: one rounded track, the chosen segment lifts in a lighter grey
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: J.panel, borderRadius: BorderRadius.circular(J.radius)),
+      child: Row(children: [
+        for (var i = 0; i < values.length; i++)
+          Expanded(
+            child: Pressable(
+              onTap: () => onChanged(values[i]),
+              semantics: labels[i],
+              child: AnimatedContainer(
+                duration: J.base,
+                curve: J.expo,
+                height: 38,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(J.radius - 3),
+                  color: values[i] == value ? J.raised : Colors.transparent,
+                  boxShadow: values[i] == value ? const [BoxShadow(color: Color(0x66000000), blurRadius: 3, offset: Offset(0, 1))] : null,
+                ),
+                alignment: Alignment.center,
+                child: Text(labels[i],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: values[i] == value ? FontWeight.w600 : FontWeight.w400,
+                        color: values[i] == value ? (colors?[values[i]] ?? J.text) : J.text2)),
               ),
-              alignment: Alignment.center,
-              child: Text(labels[i],
-                  style: J.mono(11.5, color: values[i] == value ? (colors?[values[i]] ?? J.cyan) : J.text2, weight: 500)),
             ),
           ),
-        ),
-    ]);
+      ]),
+    );
   }
 }
 
@@ -223,7 +234,7 @@ class _GlyphPainter extends CustomPainter {
     final p = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4
+      ..strokeWidth = 1.8
       ..strokeCap = StrokeCap.round;
     final w = s.width;
     switch (kind) {
@@ -294,16 +305,16 @@ Future<T?> showHudSheet<T>(BuildContext context, {required WidgetBuilder builder
     barrierColor: Colors.black.withValues(alpha: 0.6),
     builder: (ctx) => Container(
       decoration: const BoxDecoration(
-        color: J.abyss,
-        border: Border(top: BorderSide(color: J.lineBright)),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+        color: J.panel,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
       child: SafeArea(
         top: false,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const SizedBox(height: J.s3),
+          Container(width: 40, height: 5, decoration: BoxDecoration(color: J.lineBright, borderRadius: BorderRadius.circular(3))),
           const SizedBox(height: J.s2),
-          Container(width: 36, height: 3, decoration: BoxDecoration(color: J.lineBright, borderRadius: BorderRadius.circular(2))),
           Flexible(child: builder(ctx)),
         ]),
       ),

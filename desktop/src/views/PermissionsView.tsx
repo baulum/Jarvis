@@ -44,7 +44,7 @@ export function PermissionsView() {
 
         <Section title="Rollen" meta={p.taint_requires_approval ? "Externe Inhalte erzwingen Freigaben" : undefined}>
           <table className="w-full text-sm">
-            <thead className="text-left text-xs uppercase tracking-[0.12em] text-ink-faint">
+            <thead className="text-left text-[0.8125rem] text-ink-faint">
               <tr><th className="px-4 py-2">Rolle</th><th>Max. Risiko</th><th>Automatisch bis</th><th>Darf freigeben</th><th className="pr-4">Beschreibung</th></tr>
             </thead>
             <tbody className="divide-y divide-seam">

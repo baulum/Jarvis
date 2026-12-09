@@ -1,7 +1,7 @@
 // Global emergency stop. Engaging is one click (it only ever makes the system safer);
 // releasing needs an explicit confirmation.
 import { AnimatePresence, motion } from "framer-motion";
-import { OctagonX } from "lucide-react";
+import { OctagonX, Power } from "lucide-react";
 import { useState } from "react";
 import { api, useApp } from "../store/app";
 import { Button, Dialog } from "./ui";
@@ -46,14 +46,14 @@ export function KillSwitch() {
         onClick={() => (engaged ? setConfirm(true) : void engage())}
         disabled={busy}
         aria-pressed={engaged}
-        title={engaged ? "Not-Aus ist aktiv – klicken zum Aufheben" : "Alle Aktionen sofort stoppen"}
-        className={`group flex h-8 items-center gap-2 rounded-md border pr-3 pl-2 text-[0.8125rem] font-medium transition-colors disabled:opacity-50 ${
+        title={engaged ? "Not-Aus ist aktiv. Klicken zum Aufheben" : "Alle Aktionen sofort stoppen"}
+        className={`group flex h-9 items-center gap-2 rounded-full border pr-3.5 pl-3 text-[0.8125rem] font-semibold transition-[background-color,border-color,transform] active:scale-95 disabled:opacity-50 ${
           engaged
-            ? "border-alarm bg-alarm text-void hover:bg-[#f06a61]"
+            ? "border-alarm bg-alarm text-void hover:bg-[#f47d71]"
             : "border-alarm/45 text-alarm hover:border-alarm hover:bg-alarm-deep"
         }`}
       >
-        <OctagonX className="size-4" strokeWidth={1.8} />
+        <Power className="size-4" strokeWidth={2} />
         {engaged ? "Not-Aus aktiv" : "Not-Aus"}
       </button>
       <Dialog
@@ -94,10 +94,10 @@ export function KillSwitchBanner() {
           initial={{ height: 0, opacity: 0 }}
           animate={{ height: "auto", opacity: 1 }}
           exit={{ height: 0, opacity: 0 }}
-          className="overflow-hidden border-b border-alarm/40 bg-alarm-deep"
+          className="overflow-hidden bg-alarm-deep"
           role="status"
         >
-          <div className="flex items-center gap-3 px-6 py-2 text-[0.8125rem]">
+          <div className="flex items-center justify-center gap-3 px-6 py-2.5 text-sm">
             <OctagonX className="size-4 text-alarm" />
             <span className="text-ink">Not-Aus aktiv. Es werden keine Aktionen ausgeführt.</span>
             {ks.reason && <span className="truncate text-ink-dim">Grund: {ks.reason}</span>}

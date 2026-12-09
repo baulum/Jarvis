@@ -1,0 +1,148 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-09T18:47:08.932114+00:00",
+  "title": "Design System: J.A.R.V.I.S.",
+  "extensions": {
+    "colorMeta": {
+      "ground": {
+        "role": "primary",
+        "displayName": "Ground"
+      },
+      "sidebar": {
+        "role": "primary",
+        "displayName": "Sidebar"
+      },
+      "field": {
+        "role": "secondary",
+        "displayName": "Field"
+      },
+      "action": {
+        "role": "tertiary",
+        "displayName": "Action white"
+      },
+      "run": {
+        "role": "status",
+        "displayName": "Running"
+      },
+      "wait": {
+        "role": "status",
+        "displayName": "Waits for Sir"
+      },
+      "ok": {
+        "role": "status",
+        "displayName": "Done"
+      },
+      "alarm": {
+        "role": "status",
+        "displayName": "Error / kill switch"
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Overview question and empty conversation titles only."
+      },
+      "meta": {
+        "displayName": "Meta",
+        "purpose": "Times, counts, versions with tabular figures; 13px floor."
+      }
+    },
+    "shadows": [
+      {
+        "name": "float",
+        "value": "0 16px 40px -12px rgba(0,0,0,0.6)",
+        "purpose": "Menus, command menu, toasts, dialogs."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out-expo",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Entrances, view changes, rows sliding in."
+      },
+      {
+        "name": "spring-ui",
+        "value": "stiffness 420-520, damping 34-42",
+        "purpose": "Active nav marker, tabs, sheets, menus."
+      },
+      {
+        "name": "shimmer",
+        "value": "2.2s linear infinite",
+        "purpose": "Thinking / working label."
+      },
+      {
+        "name": "ring-spin",
+        "value": "1.6s linear infinite",
+        "purpose": "Running status ring."
+      },
+      {
+        "name": "wait-ping",
+        "value": "1.6s ease-out-expo infinite",
+        "purpose": "Something waits for Sir."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "desktop-min",
+        "value": "1080px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Main action as a near-white pill.",
+      "html": "<button class=\"ds-btn\">Freigeben</button>",
+      "css": ".ds-btn{background:#f4f4f4;color:#212121;border:0;border-radius:9999px;height:36px;padding:0 16px;font:500 14px ui-sans-serif,-apple-system,sans-serif;transition:transform .15s}.ds-btn:active{transform:scale(.97)}"
+    },
+    {
+      "name": "Composer",
+      "kind": "input",
+      "refersTo": "composer",
+      "description": "One rounded field with plus, mic and the white voice button.",
+      "html": "<div class=\"ds-comp\"><span>Frag Jarvis, „/“ für Befehle</span><i></i></div>",
+      "css": ".ds-comp{display:flex;align-items:center;justify-content:space-between;background:#303030;border-radius:28px;padding:16px 12px 16px 20px;color:#969696;font:16px ui-sans-serif,-apple-system,sans-serif}.ds-comp i{width:36px;height:36px;border-radius:50%;background:#f4f4f4}"
+    },
+    {
+      "name": "Sidebar item",
+      "kind": "nav",
+      "refersTo": "nav-item-active",
+      "description": "Navigation row; the active one sits on raised hi.",
+      "html": "<nav class=\"ds-nav\"><a class=\"on\">Überblick</a><a>Aufträge</a><a>Freigaben</a></nav>",
+      "css": ".ds-nav{background:#171717;padding:8px;display:flex;flex-direction:column;gap:1px;font:14px ui-sans-serif,-apple-system,sans-serif}.ds-nav a{color:#ececec;padding:8px 10px;border-radius:10px}.ds-nav a.on{background:#2f2f2f}"
+    }
+  ],
+  "narrative": {
+    "northStar": "ChatGPT, with the work in sight",
+    "overview": "Jarvis follows ChatGPT's dark design language, pinned by Sir. The start screen is a situation report; motion only shows state.",
+    "keyCharacteristics": [
+      "ChatGPT dark greys",
+      "White pill actions",
+      "Colour only for state",
+      "Linear-style status rings",
+      "Overview as start screen"
+    ],
+    "rules": [
+      {
+        "name": "The State-Only Colour Rule",
+        "body": "Blue running, amber waits for Sir, green done, red error; no other colour.",
+        "section": "colors"
+      },
+      {
+        "name": "The No-Caps Rule",
+        "body": "No uppercase tracked labels; sentence case everywhere.",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "Do keep the kill switch visible on every desktop view.",
+      "Do fall back to crossfades under reduced motion."
+    ],
+    "donts": [
+      "Don't bring back glow, orb or the 3D brain as the start.",
+      "Don't use mono or caps for UI text."
+    ]
+  }
+}

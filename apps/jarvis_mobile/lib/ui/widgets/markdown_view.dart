@@ -295,7 +295,7 @@ class _CodeBlockState extends State<CodeBlock> {
           color: const Color(0xFF0C1620),
           padding: const EdgeInsets.only(left: J.s3),
           child: Row(children: [
-            Expanded(child: Text(widget.lang.isEmpty ? 'CODE' : widget.lang.toUpperCase(), style: J.caps)),
+            Expanded(child: Text(widget.lang.isEmpty ? 'Code' : widget.lang, style: J.caps)),
             GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: _copy,

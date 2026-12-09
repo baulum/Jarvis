@@ -20,7 +20,6 @@ import '../../state/commands.dart';
 import '../../state/providers.dart';
 import 'attachments.dart';
 import 'hud.dart';
-import 'model_picker.dart';
 import 'slash_menu.dart';
 
 /// Floating input: text, hold-to-dictate (Whisper on the Mac), and the call button – always one tap away.
@@ -163,7 +162,7 @@ class _ComposerState extends ConsumerState<Composer> {
         return;
       }
       if (_drafts.any((d) => d.state == DraftState.failed)) {
-        setState(() => _hint = 'Ein Anhang fehlt noch – erneut versuchen oder entfernen');
+        setState(() => _hint = 'Ein Anhang fehlt noch. Erneut versuchen oder entfernen.');
         return;
       }
       final files = [for (final d in _drafts) d.stored!];
@@ -229,7 +228,7 @@ class _ComposerState extends ConsumerState<Composer> {
     try {
       final bytes = await File(path!).readAsBytes();
       if (bytes.length < 16000) {
-        setState(() => _hint = 'Zu kurz – gedrückt halten und sprechen');
+        setState(() => _hint = 'Zu kurz. Gedrückt halten und sprechen.');
         return;
       }
       final text = (await ref.read(apiProvider).transcribe(bytes)).trim();
@@ -262,22 +261,23 @@ class _ComposerState extends ConsumerState<Composer> {
                 padding: const EdgeInsets.only(bottom: J.s2),
                 child: Text(
                   _recording ? 'Ich höre, Sir … loslassen zum Senden' : _transcribing ? 'Transkribiere …' : _hint!,
-                  style: J.mono(11.5, color: _hint != null ? J.amber : J.cyan),
+                  style: J.label.copyWith(fontSize: 13.5, color: _hint != null ? J.amber : J.text2),
                 ),
               ),
       ),
       AttachmentTray(items: _drafts, onRemove: _removeDraft, onRetry: _upload),
+      // ChatGPT's composer: one rounded field; plus, text, dictation and the white voice button all inside
       Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
         Expanded(
           child: AnimatedContainer(
             duration: J.base,
-            constraints: const BoxConstraints(minHeight: 52),
+            curve: J.expo,
+            constraints: const BoxConstraints(minHeight: 56),
             padding: const EdgeInsets.fromLTRB(J.s4, J.s3, J.s2, J.s2),
             decoration: BoxDecoration(
-              color: J.panel.withValues(alpha: 0.92),
-              borderRadius: BorderRadius.circular(26),
-              border: Border.all(color: _recording ? J.cyan : J.lineBright),
-              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.6), blurRadius: 30, offset: const Offset(0, 10))],
+              color: J.field,
+              borderRadius: BorderRadius.circular(J.radiusPill),
+              border: Border.all(color: _recording ? J.blue : Colors.transparent, width: 1.5),
             ),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Padding(
@@ -301,7 +301,7 @@ class _ComposerState extends ConsumerState<Composer> {
                   decoration: InputDecoration(
                     isCollapsed: true,
                     border: InputBorder.none,
-                    hintText: offline ? 'Jarvis ist nicht erreichbar' : 'Nachricht an Jarvis – „/“ für Befehle',
+                    hintText: offline ? 'Jarvis ist nicht erreichbar' : 'Frag Jarvis, „/“ für Befehle',
                     hintStyle: J.bodyDim.copyWith(color: J.text3),
                   ),
                 ),
@@ -309,14 +309,9 @@ class _ComposerState extends ConsumerState<Composer> {
               const SizedBox(height: J.s2),
               Row(children: [
                 if (widget.onSendFiles != null && !offline)
-                  _IconTap(icon: Icons.attach_file_rounded, label: 'Foto oder Datei anhängen', onTap: _attach),
-                ModelEffortPill(sessionId: widget.sessionId),
+                  _IconTap(icon: Icons.add_rounded, label: 'Foto oder Datei anhängen', onTap: _attach),
                 const Spacer(),
-                if (widget.busy && widget.onStop != null)
-                  _IconTap(icon: Icons.stop_rounded, label: 'Antwort abbrechen', onTap: widget.onStop)
-                else if (_text.text.trim().isNotEmpty || _drafts.isNotEmpty)
-                  _IconTap(icon: Icons.arrow_upward_rounded, label: 'Senden', onTap: _send, color: J.cyan)
-                else
+                if (!(_text.text.trim().isNotEmpty || _drafts.isNotEmpty))
                   GestureDetector(
                     onLongPressStart: offline ? null : (_) => _startDictation(),
                     onLongPressEnd: (_) => _stopDictation(),
@@ -327,27 +322,55 @@ class _ComposerState extends ConsumerState<Composer> {
                       child: SizedBox.square(
                         dimension: J.hit,
                         child: Icon(_recording ? Icons.graphic_eq_rounded : Icons.mic_none_rounded,
-                            color: _recording ? J.cyan : J.text2, size: 22),
+                            color: _recording ? J.blue : J.text2, size: 22),
                       ),
                     ),
                   ),
+                const SizedBox(width: J.s1),
+                AnimatedSwitcher(
+                  duration: J.base,
+                  switchInCurve: J.settle,
+                  transitionBuilder: (c, a) => ScaleTransition(scale: a, child: FadeTransition(opacity: a, child: c)),
+                  child: widget.busy && widget.onStop != null
+                      ? _Round(key: const ValueKey('stop'), icon: Icons.stop_rounded, label: 'Antwort abbrechen', onTap: widget.onStop)
+                      : _text.text.trim().isNotEmpty || _drafts.isNotEmpty
+                          ? _Round(key: const ValueKey('send'), icon: Icons.arrow_upward_rounded, label: 'Senden', onTap: _send)
+                          : const CallButton(key: ValueKey('call'), size: 40),
+                ),
               ]),
             ]),
           ),
         ),
-        const SizedBox(width: J.s3),
-        const CallButton(),
       ]),
     ]);
   }
 }
 
-class _IconTap extends StatelessWidget {
-  const _IconTap({required this.icon, required this.label, this.onTap, this.color = J.text2});
+/// White round action inside the composer (send, stop), like ChatGPT's.
+class _Round extends StatelessWidget {
+  const _Round({super.key, required this.icon, required this.label, this.onTap});
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
-  final Color color;
+  @override
+  Widget build(BuildContext context) => Pressable(
+        onTap: onTap,
+        semantics: label,
+        child: Container(
+          width: 40,
+          height: 40,
+          decoration: const BoxDecoration(shape: BoxShape.circle, color: J.ice),
+          child: Icon(icon, size: 22, color: J.void_),
+        ),
+      );
+}
+
+class _IconTap extends StatelessWidget {
+  const _IconTap({required this.icon, required this.label, this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final Color color = J.text2;
   @override
   Widget build(BuildContext context) => Pressable(
         onTap: onTap,
@@ -366,10 +389,8 @@ class CallButton extends ConsumerWidget {
     final call = ref.watch(callProvider);
     final av = ref.watch(availabilityProvider);
     final can = av.valueOrNull?['can_call_jarvis'] == true;
-    return RingButton(
-      size: size,
-      semantics: call.live ? 'Zum Anruf' : 'Jarvis anrufen',
-      fill: call.live ? J.green : (can ? J.cyan : null),
+    return Pressable(
+      semantics: call.live ? 'Zum Anruf' : 'Mit Jarvis sprechen (Anruf)',
       onTap: () async {
         if (call.live) {
           context.push('/call');
@@ -387,7 +408,13 @@ class CallButton extends ConsumerWidget {
           showHudSheet(context, builder: (_) => _Unavailable(problems: fresh['busy'] == true ? ['Es läuft bereits ein Anruf'] : problems));
         }
       },
-      child: Icon(call.live ? Icons.call_rounded : Icons.call_outlined),
+      child: AnimatedContainer(
+        duration: J.base,
+        width: size,
+        height: size,
+        decoration: BoxDecoration(shape: BoxShape.circle, color: call.live ? J.green : (can ? J.ice : J.lineBright)),
+        child: Icon(call.live ? Icons.call_rounded : Icons.graphic_eq_rounded, size: size * 0.5, color: J.void_),
+      ),
     );
   }
 }
@@ -407,7 +434,7 @@ class _Unavailable extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: J.s2),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('—  ', style: J.mono(13, color: J.amber)),
+                const Padding(padding: EdgeInsets.only(top: 7, right: J.s3), child: Icon(Icons.circle, size: 7, color: J.amber)),
                 Expanded(child: Text(p, style: J.bodyDim)),
               ]),
             ),
