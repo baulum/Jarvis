@@ -13,7 +13,7 @@ import '../../state/providers.dart';
 import '../../state/timeline.dart';
 import '../widgets/attachments.dart';
 import '../widgets/composer.dart';
-import '../widgets/core_orb.dart';
+import '../widgets/kit.dart';
 import '../widgets/generated_media.dart';
 import '../widgets/hud.dart';
 import '../widgets/markdown_view.dart';
@@ -79,45 +79,41 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       backgroundColor: J.void_,
       body: SafeArea(
         child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(J.s2, J.s2, J.s3, J.s2),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 56),
             child: Row(children: [
-              Pressable(
-                onTap: () => context.pop(),
-                semantics: 'Zurück',
-                child: const SizedBox.square(dimension: J.hit, child: Center(child: Glyph(GlyphKind.back))),
-              ),
-              Hero(tag: 'core', child: CoreOrb(mode: mode, size: 54)),
-              const SizedBox(width: J.s2),
+              IconButton(tooltip: 'Zurück', onPressed: () => context.pop(), icon: const Icon(Icons.arrow_back_rounded, color: J.text)),
               Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('J.A.R.V.I.S.', style: J.wordmark.copyWith(fontSize: 13, letterSpacing: 4)),
-                  const SizedBox(height: 4),
-                  Text(modeLabel[mode]!, style: J.mono(11.5, color: J.text2)),
-                  Align(alignment: Alignment.centerLeft, child: ModelChip(sessionId: chat.sessionId)),
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  ModelChip(sessionId: chat.sessionId),
+                  AnimatedSize(
+                    duration: J.base,
+                    curve: J.expo,
+                    child: mode == Mode.idle || mode == Mode.offline
+                        ? const SizedBox(width: double.infinity)
+                        : Padding(
+                            padding: const EdgeInsets.only(left: J.s2, bottom: J.s1),
+                            child: ShimmerText(modeLabel[mode]!, style: J.label.copyWith(fontSize: 13)),
+                          ),
+                  ),
                 ]),
               ),
-              Pressable(
-                onTap: () => _history(context),
-                semantics: 'Verlauf',
-                child: const SizedBox.square(dimension: J.hit, child: Center(child: Glyph(GlyphKind.chat, size: 20, color: J.text2))),
-              ),
-              Pressable(
-                onTap: () => ref.read(chatProvider.notifier).fresh(),
-                semantics: 'Neues Gespräch',
-                child: const SizedBox.square(dimension: J.hit, child: Icon(Icons.add_rounded, color: J.text2)),
+              IconButton(tooltip: 'Gespräche', onPressed: () => _history(context), icon: const Icon(Icons.forum_outlined, color: J.text, size: 22)),
+              IconButton(
+                tooltip: 'Neues Gespräch',
+                onPressed: () => ref.read(chatProvider.notifier).fresh(),
+                icon: const Icon(Icons.edit_square, color: J.text, size: 22),
               ),
             ]),
           ),
-          const Hairline(),
           Expanded(
             child: chat.loading
-                ? const Center(child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 1.4, color: J.cyan)))
+                ? const Center(child: StatusRing(WorkStatus.running, size: 24))
                 : rows.isEmpty
                     ? Center(
                         child: Padding(
                           padding: const EdgeInsets.all(J.s6),
-                          child: Text('Was kann ich für Sie tun, Sir?', style: J.display.copyWith(fontSize: 24, color: J.text2), textAlign: TextAlign.center),
+                          child: Text('Was soll ich tun, Sir?', style: J.display.copyWith(fontSize: 26), textAlign: TextAlign.center),
                         ),
                       )
                     : Stack(children: [
@@ -143,19 +139,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         ),
                         if (!_atEnd)
                           Positioned(
-                            right: J.s4,
+                            right: 0,
+                            left: 0,
                             bottom: J.s3,
                             child: Pressable(
                               onTap: () => _toEnd(animate: true),
                               semantics: 'Zum Ende',
                               child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: J.s3, vertical: J.s2),
-                                decoration: BoxDecoration(color: J.panel, border: Border.all(color: J.lineBright), borderRadius: BorderRadius.circular(20)),
-                                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                  const Icon(Icons.arrow_downward_rounded, size: 15, color: J.text2),
-                                  const SizedBox(width: 6),
-                                  Text('Zum Ende', style: J.mono(11, color: J.text2)),
-                                ]),
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  color: J.void_,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: J.lineBright),
+                                  boxShadow: const [BoxShadow(color: Color(0x80000000), blurRadius: 12, offset: Offset(0, 4))],
+                                ),
+                                child: const Icon(Icons.arrow_downward_rounded, size: 20, color: J.text),
                               ),
                             ),
                           ),
@@ -208,7 +207,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           loading: () => const Padding(padding: EdgeInsets.all(J.s6), child: Center(child: CircularProgressIndicator(strokeWidth: 1.4, color: J.cyan))),
           error: (e, _) => Padding(padding: const EdgeInsets.all(J.s5), child: Text('$e', style: J.bodyDim)),
           data: (rows) => ListView(shrinkWrap: true, padding: const EdgeInsets.symmetric(vertical: J.s4), children: [
-            const Padding(padding: EdgeInsets.fromLTRB(J.s5, 0, J.s5, J.s3), child: Caps('Gespräche – alle Geräte')),
+            const Padding(padding: EdgeInsets.fromLTRB(J.s5, 0, J.s5, J.s3), child: Caps('Gespräche auf allen Geräten')),
             for (final s in rows)
               Pressable(
                 onTap: () {
@@ -253,8 +252,8 @@ class _OlderButton extends StatelessWidget {
             child: Container(
               constraints: const BoxConstraints(minHeight: 40),
               padding: const EdgeInsets.symmetric(horizontal: J.s4, vertical: J.s2),
-              decoration: BoxDecoration(border: Border.all(color: J.line), borderRadius: BorderRadius.circular(20)),
-              child: Text(busy ? 'Lädt …' : 'Ältere Nachrichten laden', style: J.mono(11.5, color: J.text2)),
+              decoration: BoxDecoration(border: Border.all(color: J.lineBright), borderRadius: BorderRadius.circular(20)),
+              child: Text(busy ? 'Lädt …' : 'Ältere Nachrichten laden', style: J.label.copyWith(fontSize: 13.5)),
             ),
           ),
         ),
@@ -270,25 +269,16 @@ class _UserBubble extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: J.s4, left: J.s6),
         child: Align(
           alignment: Alignment.centerRight,
-          child: Opacity(
-            opacity: item.local ? 0.7 : 1,
+          child: _Arrive(
+            enabled: item.local,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: J.s4, vertical: J.s3),
-              decoration: BoxDecoration(
-                color: J.cyan.withValues(alpha: 0.10),
-                border: Border.all(color: J.cyan.withValues(alpha: 0.32)),
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(16),
-                  topRight: Radius.circular(16),
-                  bottomLeft: Radius.circular(16),
-                  bottomRight: Radius.circular(4),
-                ),
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: J.s4 + 2, vertical: J.s3 - 2),
+              decoration: BoxDecoration(color: J.field, borderRadius: BorderRadius.circular(22)),
               child: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
                 MessageAttachments(items: Attachment.fromData(item.data['attachments'])),
                 if (item.text.isNotEmpty) ...[
                   if (item.data['attachments'] is List && (item.data['attachments'] as List).isNotEmpty) const SizedBox(height: J.s2),
-                  SelectableText(item.text, style: J.body.copyWith(color: J.ice)),
+                  SelectableText(item.text, style: J.body),
                 ],
               ]),
             ),
@@ -313,7 +303,7 @@ class _SystemNote extends StatelessWidget {
           const SizedBox(width: J.s2),
           Icon(error ? Icons.error_outline_rounded : Icons.do_not_disturb_on_outlined, size: 14, color: color),
           const SizedBox(width: 6),
-          Flexible(flex: 4, child: Text(item.text, textAlign: TextAlign.center, style: J.mono(11.5, color: color, spacing: 0))),
+          Flexible(flex: 4, child: Text(item.text, textAlign: TextAlign.center, style: J.label.copyWith(fontSize: 13.5, color: color))),
           const SizedBox(width: J.s2),
           const Expanded(child: Divider(height: 1, color: J.line)),
         ]),
@@ -350,20 +340,11 @@ class _Answer extends ConsumerWidget {
           ),
       if (running && !hasText && row.tools.every((t) => t.status != 'running')) const _Thinking(),
     ];
+    // ChatGPT: Jarvis' answer stands free on the ground, no bubble
     return Padding(
-      padding: const EdgeInsets.only(bottom: J.s4, right: J.s2),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(J.s4, J.s3, J.s4, J.s4),
-        decoration: const BoxDecoration(
-          color: J.panel,
-          border: Border.fromBorderSide(BorderSide(color: J.line)),
-          borderRadius: BorderRadius.only(
-            topLeft: Radius.circular(4),
-            topRight: Radius.circular(16),
-            bottomLeft: Radius.circular(16),
-            bottomRight: Radius.circular(16),
-          ),
-        ),
+      padding: const EdgeInsets.only(bottom: J.s5),
+      child: _Arrive(
+        enabled: running,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           for (var i = 0; i < children.length; i++) Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : J.s3), child: children[i]),
         ]),
@@ -440,7 +421,8 @@ class _ToolCallState extends State<_ToolCall> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Container(
         decoration: BoxDecoration(
-          border: Border.all(color: status == 'failed' ? J.red.withValues(alpha: 0.35) : (status == 'running' ? J.cyanDeep : J.line)),
+          color: status == 'running' ? J.blue.withValues(alpha: 0.06) : null,
+          border: Border.all(color: status == 'failed' ? J.red.withValues(alpha: 0.35) : (status == 'running' ? J.blue.withValues(alpha: 0.45) : J.line)),
           borderRadius: BorderRadius.circular(J.radius),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -455,9 +437,13 @@ class _ToolCallState extends State<_ToolCall> {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: J.s3),
                   child: Row(children: [
-                    Container(width: 6, height: 6, decoration: BoxDecoration(shape: BoxShape.circle, color: color)),
-                    const SizedBox(width: J.s2),
-                    Flexible(child: Text(widget.item.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: J.mono(12, color: J.text, spacing: 0))),
+                    StatusRing(workStatus(status == 'failed' ? 'error' : status), size: 16),
+                    const SizedBox(width: J.s2 + 2),
+                    Flexible(
+                      child: status == 'running'
+                          ? ShimmerText(widget.item.name, style: J.label.copyWith(fontSize: 14))
+                          : Text(widget.item.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: J.label.copyWith(fontSize: 14, color: J.text)),
+                    ),
                     if (span != null && span.parallel) ...[
                       const SizedBox(width: J.s2),
                       Text('parallel', style: J.mono(10, color: J.text3, spacing: 0)),
@@ -724,19 +710,26 @@ class _ThinkingState extends State<_Thinking> with SingleTickerProviderStateMixi
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 22,
-        child: AnimatedBuilder(
-          animation: _c,
-          builder: (_, _) => Row(mainAxisSize: MainAxisSize.min, children: [
-            for (var i = 0; i < 3; i++)
-              Container(
-                margin: const EdgeInsets.only(right: 6),
-                width: 18,
-                height: 1.5,
-                color: J.cyan.withValues(alpha: (0.25 + 0.75 * (1 - ((_c.value * 3 - i) % 3).abs().clamp(0, 1))).toDouble()),
-              ),
-          ]),
-        ),
+  Widget build(BuildContext context) => Align(
+        alignment: Alignment.centerLeft,
+        child: SizedBox(height: 26, child: ShimmerText('Denkt nach …', style: J.body)),
       );
+}
+
+/// A message that just arrived rises into place (only live ones; loaded history appears at once).
+class _Arrive extends StatelessWidget {
+  const _Arrive({required this.child, required this.enabled});
+  final Widget child;
+  final bool enabled;
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled || MediaQuery.of(context).disableAnimations) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 420),
+      curve: J.expo,
+      builder: (_, t, c) => Opacity(opacity: t, child: Transform.translate(offset: Offset(0, (1 - t) * 12), child: c)),
+      child: child,
+    );
+  }
 }

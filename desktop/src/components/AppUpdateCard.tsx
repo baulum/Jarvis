@@ -92,7 +92,7 @@ export function AppUpdateCard() {
             </div>
 
             <div>
-              <div className="mb-1.5 text-xs uppercase tracking-[0.14em] text-ink-faint">Handys</div>
+              <div className="mb-1.5 text-[0.8125rem] text-ink-faint">Handys</div>
               {s.devices.length === 0 ? (
                 <p className="text-xs text-ink-dim">
                   Noch kein Handy hat sich gemeldet. Die erste Version mit Updater einmal per „Installationslink“ aufs Handy
@@ -125,7 +125,7 @@ export function AppUpdateCard() {
             </div>
 
             <div>
-              <div className="mb-1.5 text-xs uppercase tracking-[0.14em] text-ink-faint">
+              <div className="mb-1.5 text-[0.8125rem] text-ink-faint">
                 Releases <span className="normal-case tracking-normal">(die letzten {s.keep_releases} bleiben)</span>
               </div>
               {s.releases.length === 0 ? (

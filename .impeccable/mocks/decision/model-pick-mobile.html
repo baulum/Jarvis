@@ -1,0 +1,53 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Stilles Gerät · Handy</title>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--house:#EEEDE8;--face:#FAFAF7;--graphit:#2B2A27;--ink:#21201D;--dim:#64625B;--line:#D5D2CA;--gelb:#F5B700;--alarm:#C93A2E}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:390px;height:844px;overflow:hidden}
+body{font-family:"Hanken Grotesk",sans-serif;background:var(--house);color:var(--ink);font-size:15px;line-height:1.45;display:flex;flex-direction:column}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sb{height:30px;padding:8px 22px 0;font-size:13px;font-weight:600;display:flex;justify-content:space-between}
+.unit{display:flex;align-items:center;gap:18px;padding:18px 20px 18px}
+.grille{display:grid;grid-template-columns:repeat(9,7px);gap:6px}
+.grille i{width:7px;height:7px;border-radius:50%;background:var(--graphit);animation:wave 1.5s cubic-bezier(.45,0,.55,1) infinite}
+@keyframes wave{0%,100%{transform:scale(.55);opacity:.55}50%{transform:scale(1.15);opacity:1}}
+.grille i:nth-child(9n+2),.grille i:nth-child(9n+8){animation-delay:.12s}.grille i:nth-child(9n+3),.grille i:nth-child(9n+7){animation-delay:.24s}.grille i:nth-child(9n+4),.grille i:nth-child(9n+6){animation-delay:.36s}.grille i:nth-child(9n+5){animation-delay:.48s;background:var(--gelb)}
+.unit h1{font-size:28px;font-weight:600;letter-spacing:-.02em;line-height:1.05}.unit p{font-size:13px;color:var(--dim);margin-top:4px}
+.pw{margin-left:auto;width:44px;height:44px;border-radius:50%;background:var(--alarm);color:#fff;display:grid;place-items:center;box-shadow:inset 0 -3px 0 rgba(0,0,0,.25);flex:none}
+.jobs{margin:0 14px;background:var(--face);border:1px solid var(--line);border-radius:16px;padding:14px 16px 6px}
+.ask{display:flex;align-items:center;gap:12px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.ask div{flex:1}.ask small{font-size:12px;color:var(--alarm);font-weight:600}.ask b{display:block;font-size:14.5px;font-weight:600;line-height:1.25}
+.k{height:44px;padding:0 16px;border-radius:22px;background:var(--gelb);color:var(--graphit);font-weight:600;font-size:14px;display:grid;place-items:center;box-shadow:inset 0 -2px 0 rgba(0,0,0,.14)}
+.job{padding:12px 0 8px}.job .row{display:flex;justify-content:space-between;font-size:12.5px;color:var(--dim)}.job .row b{color:var(--ink);font-size:14.5px;font-weight:600}
+.dial{position:relative;height:14px;margin-top:8px;background:repeating-linear-gradient(90deg,var(--graphit) 0 1px,transparent 1px 8px) top/100% 7px no-repeat,repeating-linear-gradient(90deg,var(--graphit) 0 1.5px,transparent 1.5px 25%) top/100% 14px no-repeat}
+.needle{position:absolute;top:-4px;width:3px;height:22px;background:var(--gelb);border-radius:2px;box-shadow:0 0 0 1px rgba(43,42,39,.25);animation:drift 6s cubic-bezier(.65,0,.35,1) infinite alternate}
+.needle::before{content:"";position:absolute;top:-4px;left:-3px;width:9px;height:9px;border-radius:50%;background:var(--graphit)}
+@keyframes drift{from{left:53%}to{left:60%}}
+.log{flex:1;padding:18px 14px 0;display:flex;flex-direction:column;gap:14px;min-height:0;overflow:hidden}
+.me{align-self:flex-end;max-width:290px;background:#E2E0D9;border-radius:16px 16px 4px 16px;padding:10px 14px}
+.meta{font-size:12px;color:var(--dim)}
+.him{max-width:330px}
+.compose{display:flex;gap:10px;align-items:center;padding:10px 14px 12px}
+.field{flex:1;height:54px;border-radius:16px;background:var(--face);border:1px solid var(--line);display:flex;align-items:center;padding:0 16px;color:var(--dim);font-size:15.5px}
+.talk{width:56px;height:56px;border-radius:50%;background:var(--gelb);color:var(--graphit);display:grid;place-items:center;box-shadow:inset 0 2px 4px rgba(0,0,0,.25)}
+.tabs{height:72px;background:var(--graphit);display:grid;grid-template-columns:repeat(4,1fr);color:rgba(232,230,224,.7);font-size:12.5px;padding-bottom:8px}
+.tabs a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.tabs a::before{content:"";width:6px;height:6px;border-radius:50%;background:rgba(232,230,224,.25)}
+.tabs a.on{color:#fff;font-weight:600}.tabs a.on::before{background:var(--gelb)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<svg style="display:none"><symbol id="mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol><symbol id="pwr" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></symbol></svg>
+<div class="sb"><span>11:42</span><span>5G · 82 %</span></div>
+<div class="unit"><div class="grille"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div><h1>Hört zu</h1><p>Jarvis · Sonnet 5.5</p></div><span class="pw"><svg class="i"><use href="#pwr"/></svg></span></div>
+<div class="jobs">
+  <div class="ask"><div><small>Freigabe · Risiko hoch</small><b>Blogbeitrag auf parissis-taxi.de veröffentlichen</b></div><span class="k">Prüfen</span></div>
+  <div class="job"><div class="row"><b>CSV-Export reparieren</b><span>Tests · 7 min</span></div><div class="dial"><i class="needle"></i></div></div>
+  <div class="job"><div class="row"><b>Search-Console-Bericht</b><span>Schreiben</span></div><div class="dial"><i class="needle" style="left:46%;animation-duration:8s"></i></div></div>
+</div>
+<div class="log">
+  <div class="me"><div class="meta">11:40</div>Und im Lead-Tool ist der CSV-Export kaputt, Umlaute kommen falsch an.</div>
+  <div class="him"><div class="meta">Jarvis · 11:40</div>Gefunden: Der Export schreibt Latin-1 statt UTF-8. Ich repariere das in einem eigenen Branch und melde mich, sobald die Tests grün sind.</div>
+</div>
+<div class="compose"><div class="field">Sag Jarvis, was zu tun ist</div><span class="talk"><svg class="i"><use href="#mic"/></svg></span></div>
+<nav class="tabs"><a class="on">Gespräch</a><a>Aufträge</a><a>Freigaben</a><a>Mehr</a></nav>
+</body></html>

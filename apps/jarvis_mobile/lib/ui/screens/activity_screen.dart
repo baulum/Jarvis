@@ -410,7 +410,7 @@ class _ApprovalRow extends StatelessWidget {
         dot: J.amber,
         title: a['summary'].toString(),
         sub: a['reason']?.toString(),
-        meta: 'FREIGABE · ${a['risk'].toString().toUpperCase()} · ${relDay(DateTime.parse(a['created_at'] as String))}',
+        meta: 'Freigabe · Risiko ${_riskDe[a['risk']] ?? a['risk']} · ${relDay(DateTime.parse(a['created_at'] as String))}',
         onTap: onTap,
       );
 }
@@ -435,7 +435,7 @@ class _TaskRow extends StatelessWidget {
       dot: _statusColor(t['status'] as String),
       title: t['title'].toString(),
       sub: t['question']?.toString() ?? t['error']?.toString() ?? ((activity ?? '').isEmpty ? null : activity),
-      meta: 'AUFGABE · ${(_taskStatus[t['status']] ?? t['status']).toString().toUpperCase()} · $done/$total · ${relDay(DateTime.parse(t['updated_at'] as String))}',
+      meta: 'Aufgabe · ${_taskStatus[t['status']] ?? t['status']} · $done/$total · ${relDay(DateTime.parse(t['updated_at'] as String))}',
       onTap: onTap,
     );
   }
@@ -453,7 +453,7 @@ class _JobRow extends StatelessWidget {
       dot: statusColor(status),
       title: j['title'].toString(),
       sub: j['branch']?.toString(),
-      meta: 'AGENT · ${(statusTextDe[status] ?? status).toUpperCase()} · ${relDay(when)}',
+      meta: 'Coding-Job · ${statusTextDe[status] ?? status} · ${relDay(when)}',
       onTap: onTap,
     );
   }
@@ -469,7 +469,7 @@ class _AlertRow extends StatelessWidget {
       dot: a['level'] == 'info' ? J.cyanDeep : J.amber,
       title: a['title'].toString(),
       sub: a['body']?.toString(),
-      meta: '${(a['category'] as String).toUpperCase()} · ${switch (a['decision']) {
+      meta: '${a['category'] as String} · ${switch (a['decision']) {
         'call' => 'ANRUF',
         'silent' => 'STILL',
         'none' => 'UNTERDRÜCKT',
@@ -525,3 +525,5 @@ class _Offline extends StatelessWidget {
         ),
       );
 }
+
+const _riskDe = {'read': 'Lesen', 'low': 'gering', 'medium': 'mittel', 'high': 'hoch', 'critical': 'kritisch'};

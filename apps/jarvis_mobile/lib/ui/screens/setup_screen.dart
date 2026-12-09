@@ -339,8 +339,8 @@ class _Primary extends StatelessWidget {
             ],
             // long labels and large system font sizes wrap instead of overflowing
             Flexible(
-              child: Text(text.toUpperCase(),
-                  textAlign: TextAlign.center, maxLines: 2, style: J.mono(12, color: J.cyan, weight: 560, spacing: 1.6)),
+              child: Text(text,
+                  textAlign: TextAlign.center, maxLines: 2, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: J.text)),
             ),
           ]),
         ),

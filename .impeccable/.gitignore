@@ -1,0 +1,4 @@
+hook.cache.json
+questions/
+questions-payload*.json
+config.local.json

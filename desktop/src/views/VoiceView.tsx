@@ -1,6 +1,6 @@
 import { Mic, MicOff, Square } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { Reactor, reactorMode } from "../components/Reactor";
+import { useRef, useState } from "react";
+import { VoiceMeter, voiceMode } from "../components/VoiceMeter";
 import { Button, KeyValue, StatusText } from "../components/ui";
 import { useQuery } from "../hooks/useQuery";
 import { formatRelative } from "../lib/format";
@@ -16,7 +16,6 @@ const STATE_TEXT: Record<string, string> = {
   offline: "Sprach-Daemon offline",
 };
 
-const HISTORY = 96;
 
 export function VoiceView() {
   const voice = useApp((s) => s.voice);
@@ -25,20 +24,13 @@ export function VoiceView() {
   const settings = useQuery(() => api.settings(), "settings");
   const [ptt, setPtt] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [levels, setLevels] = useState<number[]>(() => Array(HISTORY).fill(0));
   const pttRef = useRef(false);
 
   const daemonOnline = status?.components.voice_daemon === "ok" || Boolean(voice.connected && status?.components.voice_daemon !== "offline");
   const muted = Boolean(voice.muted);
-  const mode = reactorMode(voice.state, daemonOnline, muted);
+  const mode = voiceMode(voice.state, daemonOnline, muted);
   const label = STATE_TEXT[mode] ?? voice.state ?? "Unbekannt";
   const voiceCfg = (settings.data?.voice ?? {}) as { wake_word?: string; language?: string; tts?: { provider?: string }; stt?: { provider?: string } };
-
-  // rolling level history (only real samples from voice.status events)
-  useEffect(() => {
-    if (voice.updated_at === undefined) return;
-    setLevels((prev) => [...prev.slice(1), typeof voice.level === "number" ? voice.level : 0]);
-  }, [voice.updated_at, voice.level]);
 
   async function command(action: "mute" | "unmute" | "ptt_start" | "ptt_stop" | "interrupt") {
     setBusy(action);
@@ -67,16 +59,13 @@ export function VoiceView() {
   return (
     <div className="flex h-full">
       <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-8 px-8 py-8">
-        <div className="brackets relative flex aspect-square w-[min(26rem,52vh)] items-center justify-center rounded-2xl">
-          <Reactor mode={mode} level={voice.level ?? 0} size={360} className="h-full w-full p-6" />
-        </div>
+        <VoiceMeter mode={mode} className="h-40 w-[min(40rem,100%)]" />
         <div className="flex flex-col items-center gap-2">
           <p className={`type-display text-[1.75rem] ${mode === "offline" ? "text-ink-faint" : mode === "muted" ? "text-ember" : "text-ink"}`} aria-live="polite">
             {label}
           </p>
           {voice.detail && daemonOnline && <p className="max-w-[52ch] text-center text-xs text-ink-dim">{voice.detail}</p>}
         </div>
-        <Waveform levels={levels} active={daemonOnline && !muted} />
         <div className="flex items-center gap-3">
           <Button
             variant={muted ? "danger" : "outline"}
@@ -164,19 +153,3 @@ function micLabel(p: string | null | undefined): string {
   return p;
 }
 
-function Waveform({ levels, active }: { levels: number[]; active: boolean }) {
-  return (
-    <div className="flex h-12 w-[min(34rem,90%)] items-center gap-[2px]" aria-hidden>
-      {levels.map((l, i) => {
-        const h = Math.max(2, Math.round(l * 46));
-        return (
-          <span
-            key={i}
-            className={`flex-1 rounded-full ${active ? "bg-arc" : "bg-ink-faint"}`}
-            style={{ height: h, opacity: 0.2 + (i / levels.length) * 0.7 }}
-          />
-        );
-      })}
-    </div>
-  );
-}

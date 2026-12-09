@@ -1,11 +1,8 @@
 // The main surface: the brain fills the window; status, the live event stream, conversation, details and
 // controls float above it and appear only when they have something to say. Four views share one scene.
 import { AnimatePresence, motion } from "framer-motion";
-import { Focus, LayoutGrid, Mic, MicOff, Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { ApprovalCard } from "../components/ApprovalCard";
-import { KillSwitch, KillSwitchBanner } from "../components/KillSwitch";
-import { Toasts } from "../components/Shell";
+import { Focus } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, useApp } from "../store/app";
 import { ActivityStream } from "./ActivityStream";
 import { CLASS_LABEL, classOf, type NodeClass } from "./graph/anatomy";
@@ -13,16 +10,11 @@ import { BrainCanvas } from "./graph/BrainCanvas";
 import { ICON_OF } from "./graph/icons";
 import { mergeDTO } from "./graph/model";
 import { CATEGORY_LABEL, type Category } from "./graph/types";
-import { ChatDock } from "./ChatDock";
-import { CommandBar } from "./CommandBar";
 import { LabelLayer, SpaceLabels } from "./LabelLayer";
 import { MemoryExplorer } from "./MemoryExplorer";
-import { ModelDock } from "./ModelDock";
 import { NodeDetail } from "./NodeDetail";
 import { ProcessPanel } from "./ProcessPanel";
 import { RegionLegend } from "./RegionLegend";
-import { StatusMark } from "./StatusMark";
-import { SystemPanel } from "./SystemPanel";
 import { useBrain } from "./store";
 import { ViewSwitcher } from "./ViewSwitcher";
 
@@ -50,21 +42,6 @@ function useGraphSync() {
       clearTimeout(t);
     };
   }, [key, setGraph, setLoad]);
-}
-
-/** Publishes how much of the window bottom the chat dock covers, so the brain is framed above it. */
-function useDockInset(ref: RefObject<HTMLElement | null>) {
-  const setOccluded = useBrain((s) => s.setOccludedBottom);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => setOccluded(el.offsetHeight));
-    ro.observe(el);
-    return () => {
-      ro.disconnect();
-      setOccluded(0);
-    };
-  }, [ref, setOccluded]);
 }
 
 function FilterRail() {
@@ -163,52 +140,18 @@ function FilterRail() {
   );
 }
 
-function ApprovalDock() {
-  const pending = useApp((s) => s.pendingApprovals);
-  const open = useBrain((s) => s.openOverlay);
-  if (!pending.length) return null;
-  return (
-    <div className="pointer-events-auto flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2" aria-label="Wartende Freigaben">
-      {pending.slice(0, 2).map((a) => (
-        <div key={a.id} className="holo-panel border-ember/40 p-0.5">
-          <ApprovalCard approval={a} compact />
-        </div>
-      ))}
-      {pending.length > 2 && (
-        <button type="button" onClick={() => open("system", "approvals")} className="self-end text-xs text-ember hover:underline">
-          {pending.length - 2} weitere Freigaben
-        </button>
-      )}
-    </div>
-  );
-}
-
 function Controls() {
-  const open = useBrain((s) => s.openOverlay);
   const overview = useBrain((s) => s.overview);
-  const voice = useApp((s) => s.voice);
-  const pushToast = useApp((s) => s.pushToast);
-  const muted = Boolean(voice.muted);
-  const btn = "flex size-8 items-center justify-center rounded-md text-ink-faint transition-colors hover:bg-plate hover:text-ink";
   return (
-    <div className="holo-controls pointer-events-auto flex items-center gap-1">
-      <button type="button" className={btn} onClick={() => open("search")} aria-label="Suchen (/)" title="Suchen  /  ⌘K">
-        <Search className="size-4" strokeWidth={1.6} />
-      </button>
-      <button type="button" className={btn} onClick={() => overview()} aria-label="Gesamtansicht" title="Gesamtansicht (Doppelklick ins Leere)">
-        <Focus className="size-4" strokeWidth={1.6} />
-      </button>
+    <div className="pointer-events-auto flex items-center gap-1">
       <button
         type="button"
-        className={btn}
-        onClick={() => api.voiceCommand(muted ? "unmute" : "mute").catch((e: Error) => pushToast({ tone: "bad", title: "Stimme", body: e.message }))}
-        aria-label={muted ? "Mikrofon einschalten" : "Mikrofon stummschalten"}
-        title={muted ? "Mikrofon ist aus" : "Mikrofon stummschalten"}
+        className="flex h-9 items-center gap-2 rounded-full bg-plate px-3 text-[0.8125rem] text-ink-dim shadow-[0_0_0_1px_var(--color-seam)] hover:text-ink"
+        onClick={() => overview()}
+        title="Gesamtansicht (Doppelklick ins Leere)"
       >
-        {muted ? <MicOff className="size-4 text-ember" strokeWidth={1.6} /> : <Mic className="size-4" strokeWidth={1.6} />}
-      </button>
-      <button type="button" className={btn} onClick={() => open("system")} aria-label="Systemansichten" title="Aufgaben, Connectoren, Skills, Logs, Einstellungen …">
-        <LayoutGrid className="size-4" strokeWidth={1.6} />
+        <Focus className="size-4" strokeWidth={1.8} />
+        Gesamtansicht
       </button>
     </div>
   );
@@ -236,9 +179,9 @@ function LeftColumn() {
     };
   }, [view, setOccludedLeft]);
   // stays clear of the chat dock and the legend/filter at the bottom left
-  const maxHeight = `calc(100vh - ${7.5 * 16 + occluded + (view === "brain" ? 210 : 70)}px)`;
+  const maxHeight = `calc(100vh - ${52 + 4.5 * 16 + occluded + (view === "brain" ? 210 : 70)}px)`;
   return (
-    <div ref={ref} className="pointer-events-none absolute top-[6.75rem] left-5 flex max-md:top-[8.4rem] w-[min(23rem,calc(100vw-2.5rem))] flex-col gap-2" style={{ maxHeight }}>
+    <div ref={ref} className="pointer-events-none absolute top-[4.5rem] left-5 flex w-[min(23rem,calc(100%-2.5rem))] flex-col gap-2" style={{ maxHeight }}>
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={view === "explorer" ? "explorer" : view === "activity" ? "activity" : "stream"}
@@ -269,59 +212,37 @@ function LeftColumn() {
   );
 }
 
-export function HoloApp() {
+/** The knowledge graph as one view of the app (formerly the start screen): memory, tasks, jobs and live
+ *  activity as a 3D network, with the four arrangements, filters, the live stream and node details. */
+export function GraphView() {
   useGraphSync();
   const view = useBrain((s) => s.view);
   const selected = useBrain((s) => s.selected);
   const loadError = useBrain((s) => s.loadError);
   const model = useBrain((s) => s.model);
-  const footer = useRef<HTMLElement>(null);
-  useDockInset(footer);
-  // follow the conversation that is happening right now (desktop or voice)
-  useEffect(() => {
-    return useApp.subscribe((s, prev) => {
-      if (s.threads === prev.threads) return;
-      for (const [sid, t] of Object.entries(s.threads)) {
-        if (t.running && !prev.threads[sid]?.running && s.activeSessionId !== sid) {
-          useApp.getState().setActiveSession(sid);
-          break;
-        }
-      }
-    });
-  }, []);
+  const setOccluded = useBrain((s) => s.setOccludedBottom);
+  useEffect(() => setOccluded(0), [setOccluded]);
 
   return (
-    <div className="relative h-full overflow-hidden bg-[#030608]">
+    <div className="relative h-full overflow-hidden bg-[#141414]">
       <div className="absolute inset-0">
         <BrainCanvas panelOpen={Boolean(selected)} />
       </div>
       <LabelLayer />
       <SpaceLabels />
-      <div className="drag absolute inset-x-0 top-0 h-10" data-tauri-drag-region />
       <div className="pointer-events-none absolute inset-0 flex flex-col">
-        <header className="relative flex items-start gap-4 px-5 pt-9">
-          <StatusMark />
-          <div className="absolute top-9 left-1/2 -translate-x-1/2 max-md:top-[5.4rem]">
+        <header className="relative flex items-start gap-4 px-5 pt-5">
+          <div className="pointer-events-auto">
             <ViewSwitcher />
           </div>
-          <div className="ml-auto flex flex-col items-end gap-3">
-            <div className="pointer-events-auto flex items-center gap-2">
-              <ModelDock />
-              <Controls />
-              <KillSwitch />
-            </div>
-            <ApprovalDock />
+          <div className="ml-auto">
+            <Controls />
           </div>
         </header>
-        <div className="pointer-events-auto">
-          <KillSwitchBanner />
-        </div>
         <div className="flex-1" />
-        {loadError && !model && (
-          <p className="pointer-events-auto mx-auto mb-4 text-xs text-alarm">Gedächtnis nicht erreichbar: {loadError}</p>
-        )}
-        <footer ref={footer} className="relative flex items-end px-5 pb-5">
-          <div className="absolute bottom-6 left-5 flex flex-col items-start gap-3">
+        {loadError && !model && <p className="pointer-events-auto mx-auto mb-4 text-[0.8125rem] text-alarm">Gedächtnis nicht erreichbar: {loadError}</p>}
+        <footer className="relative flex items-end px-5 pb-5">
+          <div className="flex flex-col items-start gap-3">
             <AnimatePresence>
               {view === "brain" && (
                 <motion.div key="legend" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="hidden md:block">
@@ -331,16 +252,10 @@ export function HoloApp() {
             </AnimatePresence>
             <FilterRail />
           </div>
-          <div className="flex-1">
-            <ChatDock />
-          </div>
         </footer>
       </div>
       <LeftColumn />
       <NodeDetail />
-      <CommandBar />
-      <SystemPanel />
-      <Toasts />
     </div>
   );
 }

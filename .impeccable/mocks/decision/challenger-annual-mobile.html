@@ -1,0 +1,51 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Tafelteil · Handy</title>
+<link href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--stock:#F5F4F6;--ink:#16181A;--dim:#5E6064;--hair:#C9C7C4;--seal:#DCDDF3;--sealink:#5A5FB8;--alarm:#C7362B}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:390px;height:844px;overflow:hidden}
+body{font-family:"Albert Sans",sans-serif;color:var(--ink);font-size:15px;line-height:1.45;display:flex;flex-direction:column;background:radial-gradient(70% 40% at 0% 0%,#FAF6F5,transparent 70%),radial-gradient(60% 40% at 100% 100%,#EEF3EF,transparent 70%),var(--stock)}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.sb{height:30px;padding:8px 22px 0;font-size:13px;font-weight:600;display:flex;justify-content:space-between}
+.head{position:relative;padding:18px 20px 16px}
+h1{font-size:40px;font-weight:400;letter-spacing:-.02em;line-height:1}
+.sub{font-size:13px;color:var(--dim);margin-top:8px}
+.stamp{position:absolute;top:6px;right:14px;width:96px;height:96px;color:var(--sealink)}
+.stamp svg{width:96px;height:96px;animation:turn 9s linear infinite}@keyframes turn{to{transform:rotate(360deg)}}
+.stamp b{position:absolute;inset:0;display:grid;place-items:center;font-size:20px;font-weight:600}
+.plate{position:relative;margin:0 20px;border:1px solid var(--hair);padding:16px}
+.plate .c{position:absolute;width:18px;height:18px}.c.tl{top:-9px;left:-9px}.c.br{bottom:-9px;right:-9px}
+.ask{background:var(--seal);border-color:transparent}
+.ask small{font-size:12.5px;color:#A1261D;font-weight:600}.ask h3{font-size:17px;font-weight:600;line-height:1.25;margin:4px 0 12px}
+.btns{display:flex;gap:8px}.btn{flex:1;height:46px;display:grid;place-items:center;font-weight:600;font-size:14.5px}
+.btn.p{background:var(--ink);color:#fff}.btn.s{border:1px solid var(--ink)}
+.jobs{margin:18px 20px 0;border-top:1px solid var(--hair)}
+.job{padding:12px 0;border-bottom:1px solid var(--hair)}
+.job .row{display:flex;justify-content:space-between;font-size:12.5px;color:var(--dim)}.job b{font-size:15px;font-weight:600;color:var(--ink)}
+.dots{display:grid;grid-template-columns:repeat(30,1fr);gap:4px;margin-top:10px}
+.dots i{aspect-ratio:1;border-radius:50%;background:var(--hair)}.dots i.f{background:var(--ink)}.dots i.p{background:var(--ink);animation:fill 1.2s steps(2) infinite}
+@keyframes fill{50%{background:var(--hair)}}
+.log{flex:1;padding:16px 20px 0;display:flex;flex-direction:column;gap:10px;min-height:0;overflow:hidden}
+.me{align-self:flex-end;max-width:280px;text-align:right}
+.meta{font-size:12px;color:var(--dim)}
+.compose{display:flex;gap:8px;padding:10px 20px 12px}
+.field{flex:1;height:50px;border:1px solid var(--ink);display:flex;align-items:center;padding:0 14px;color:var(--dim);font-size:15.5px}
+.circ{width:50px;height:50px;border-radius:50%;border:1px solid var(--ink);background:var(--seal);display:grid;place-items:center}
+.tabs{height:70px;background:var(--ink);display:grid;grid-template-columns:repeat(4,1fr);color:rgba(245,244,246,.72);font-size:13px;padding-bottom:8px}
+.tabs a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.tabs a::after{content:"";width:5px;height:5px;border-radius:50%}.tabs a.on{color:#fff;font-weight:600}.tabs a.on::after{background:var(--seal)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<svg style="display:none"><symbol id="x" viewBox="0 0 22 22"><path d="M11 0v22M0 11h22" stroke="currentColor" stroke-width="1"/><circle cx="11" cy="11" r="5" fill="none" stroke="currentColor" stroke-width="1"/></symbol><symbol id="mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol></svg>
+<div class="sb"><span>11:42</span><span>5G · 82 %</span></div>
+<div class="head"><h1>Gespräch</h1><div class="sub">Heute, 09:12 bis 11:41 · Sonnet 5.5</div>
+  <div class="stamp"><svg viewBox="0 0 150 150"><defs><path id="ring" d="M75 75m-60 0a60 60 0 1 1 120 0a60 60 0 1 1-120 0"/></defs><circle cx="75" cy="75" r="72" fill="none" stroke="currentColor" stroke-width="1.6"/><text font-size="14" font-family="Albert Sans" font-weight="600" letter-spacing="2.4" fill="currentColor"><textPath href="#ring">J.A.R.V.I.S. · HÖRT ZU · J.A.R.V.I.S. · HÖRT ZU ·</textPath></text></svg><b>2</b></div></div>
+<div class="plate ask"><svg class="c tl"><use href="#x"/></svg><svg class="c br"><use href="#x"/></svg><small>Freigabe nötig · Risiko hoch · 11:41</small><h3>Blogbeitrag auf parissis-taxi.de veröffentlichen</h3><div class="btns"><span class="btn p">Freigeben</span><span class="btn s">Ablehnen</span></div></div>
+<div class="jobs">
+  <div class="job"><div class="row"><b>CSV-Export reparieren</b><span>Tests · 7 min</span></div><div class="dots"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="p"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+  <div class="job"><div class="row"><b>Search-Console-Bericht</b><span>Schreiben</span></div><div class="dots"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="p"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+</div>
+<div class="log"><div class="me"><div class="meta">Sir · 11:40</div>Und im Lead-Tool ist der CSV-Export kaputt.</div><div><div class="meta">Jarvis · 11:40</div>Gefunden: Latin-1 statt UTF-8. Ich repariere das und melde mich, sobald die Tests grün sind.</div></div>
+<div class="compose"><div class="field">Sag Jarvis, was zu tun ist</div><span class="circ"><svg class="i"><use href="#mic"/></svg></span></div>
+<nav class="tabs"><a class="on">Gespräch</a><a>Aufträge</a><a>Freigaben</a><a>Mehr</a></nav>
+</body></html>

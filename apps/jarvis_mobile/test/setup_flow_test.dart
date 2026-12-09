@@ -163,7 +163,7 @@ void main() {
       await pump(tester);
       expect(find.text('Benachrichtigungen'), findsOneWidget);
       expect(find.textContaining('Damit Jarvis Sie erreicht'), findsOneWidget);
-      expect(find.text('EINRICHTUNG · 1 VON 10'), findsOneWidget);
+      expect(find.text('Einrichtung · 1 von 10'), findsOneWidget);
       expect(fake.grants, isEmpty);
       await leave(tester);
     });
@@ -183,7 +183,7 @@ void main() {
     testWidgets('"Später einrichten" leads to the summary, from where a step can be done later', (tester) async {
       await pump(tester);
       await tap(tester, 'setup-later');
-      expect(find.text('EINRICHTUNG · ÜBERSICHT'), findsOneWidget);
+      expect(find.text('Einrichtung · Übersicht'), findsOneWidget);
       await tester.scrollUntilVisible(find.byKey(const Key('setup-open-accessibility')), 80);
       await tester.ensureVisible(find.byKey(const Key('setup-open-accessibility')));
       await settle(tester);

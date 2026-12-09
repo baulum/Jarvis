@@ -21,7 +21,7 @@ function Gauge({ icon, label, value, ratio, detail }: { icon: ReactNode; label: 
   const tone = pct > 0.9 ? "bg-alarm" : pct > 0.75 ? "bg-ember" : "bg-arc";
   return (
     <div className="plate brackets flex flex-col gap-3 p-4">
-      <div className="flex items-center gap-2 text-xs uppercase tracking-[0.14em] text-ink-faint">
+      <div className="flex items-center gap-2 text-[0.8125rem] text-ink-faint">
         {icon}
         {label}
       </div>
@@ -118,7 +118,7 @@ export function SystemView() {
         <Section title="Token- und Modellnutzung heute" meta="lokal, Ollama">
           {status.usage_today && status.usage_today.length > 0 ? (
             <table className="w-full text-sm">
-              <thead className="text-left text-xs uppercase tracking-[0.12em] text-ink-faint">
+              <thead className="text-left text-[0.8125rem] text-ink-faint">
                 <tr><th className="px-4 py-2">Zweck</th><th>Anfragen</th><th>Prompt-Tokens</th><th>Antwort-Tokens</th><th className="pr-4">Ø Latenz</th></tr>
               </thead>
               <tbody className="divide-y divide-seam">

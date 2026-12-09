@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api.dart';
 import '../../core/theme.dart';
 import '../../state/agent.dart';
+import '../../state/persona.dart';
 import 'hud.dart';
 
 /// Small status line under the wordmark: active model and the Claude quota. Tap → model sheet.
@@ -14,16 +15,28 @@ class ModelChip extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final info = ref.watch(agentInfoProvider).valueOrNull;
-    if (info == null) return const SizedBox(height: 18);
-    final p = info.pressure;
-    final warn = p >= 0.8;
-    final label = info.quotaKnown ? '${info.activeLabel.toUpperCase()} · ${(p * 100).round()} %' : info.activeLabel.toUpperCase();
+    final persona = ref.watch(personaProvider).valueOrNull;
+    final p = info?.pressure ?? 0;
+    final name = persona?.current?.label ?? 'Jarvis';
     return Pressable(
-      semantics: 'Modell wählen. Aktuell ${info.activeLabel}',
+      semantics: 'Persona und Modell wählen. Aktuell $name, ${info?.activeLabel ?? ''}',
       onTap: () => showModelSheet(context, sessionId: sessionId),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: J.s3, vertical: 3),
-        child: Text(label, style: J.caps.copyWith(color: p >= 0.95 ? J.red : warn ? J.amber : J.cyanDeep)),
+      child: Container(
+        height: 44,
+        padding: const EdgeInsets.symmetric(horizontal: J.s2),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: J.title.copyWith(fontSize: 18))),
+          if (info != null) ...[
+            const SizedBox(width: 6),
+            Text(info.activeLabel, style: J.title.copyWith(fontSize: 18, fontWeight: FontWeight.w400, color: J.text2)),
+          ],
+          if (info != null && info.quotaKnown && p >= 0.8) ...[
+            const SizedBox(width: 6),
+            Text('${(p * 100).round()} %', style: J.mono(13, color: p >= 0.95 ? J.red : J.amber)),
+          ],
+          const SizedBox(width: 2),
+          const Icon(Icons.expand_more_rounded, size: 20, color: J.text3),
+        ]),
       ),
     );
   }
@@ -132,7 +145,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
           const Caps('Kontingent'),
           const SizedBox(height: J.s3),
           if (!info.quotaKnown)
-            Text('Noch keine Daten – erscheinen nach der nächsten Antwort.', style: J.mono(12, color: J.text3))
+            Text('Noch keine Daten. Sie erscheinen nach der nächsten Antwort.', style: J.mono(12, color: J.text3))
           else ...[
             _bar('5 Stunden', info.fiveHour),
             const SizedBox(height: J.s3),
@@ -217,7 +230,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       Row(children: [
         Text(label, style: J.label),
         const Spacer(),
-        Text(w == null ? '–' : w.percent, style: J.mono(12, color: color)),
+        Text(w == null ? 'offen' : w.percent, style: J.mono(12, color: color)),
       ]),
       const SizedBox(height: 6),
       ClipRRect(

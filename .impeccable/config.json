@@ -1,0 +1,80 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/gpt-panel.html"
+        ],
+        "createdAt": "2026-12-09T17:44:19.491Z",
+        "reason": "Sir pinned the ChatGPT look on 2026-12-09 and asked for more state motion; these are live-state indicators (thinking shimmer, streaming cursor, waiting ping, running sweep), not decoration"
+      },
+      {
+        "rule": "pulsing-dot",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/gpt-panel.html"
+        ],
+        "createdAt": "2026-12-09T17:44:19.531Z",
+        "reason": "Sir pinned the ChatGPT look on 2026-12-09 and asked for more state motion; these are live-state indicators (thinking shimmer, streaming cursor, waiting ping, running sweep), not decoration"
+      },
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/gpt-panel.html"
+        ],
+        "createdAt": "2026-12-09T17:44:19.562Z",
+        "reason": "Sir pinned the ChatGPT look on 2026-12-09 and asked for more state motion; these are live-state indicators (thinking shimmer, streaming cursor, waiting ping, running sweep), not decoration"
+      },
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/gpt-inline.html"
+        ],
+        "createdAt": "2026-12-09T17:45:17.295Z",
+        "reason": "Sir pinned the ChatGPT look on 2026-12-09 and asked for more state motion; these are live-state indicators (thinking shimmer, waiting ping, running sweep), not decoration"
+      },
+      {
+        "rule": "pulsing-dot",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/gpt-inline.html"
+        ],
+        "createdAt": "2026-12-09T17:45:17.335Z",
+        "reason": "Sir pinned the ChatGPT look on 2026-12-09 and asked for more state motion; these are live-state indicators (thinking shimmer, waiting ping, running sweep), not decoration"
+      },
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/gpt-inline.html"
+        ],
+        "createdAt": "2026-12-09T17:45:17.371Z",
+        "reason": "Sir pinned the ChatGPT look on 2026-12-09 and asked for more state motion; these are live-state indicators (thinking shimmer, waiting ping, running sweep), not decoration"
+      },
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/gpt-inline-mobile.html"
+        ],
+        "createdAt": "2026-12-09T17:47:19.289Z",
+        "reason": "Sir pinned the ChatGPT look on 2026-12-09 and asked for more state motion; thinking shimmer is a live-state indicator, not decoration"
+      },
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          "desktop/src/index.css"
+        ],
+        "createdAt": "2026-12-09T18:46:13.197Z",
+        "reason": "Sir pinned the ChatGPT look on 2026-12-09; .shimmer is the live 'thinking/working' state indicator, not decorative emphasis"
+      }
+    ]
+  }
+}

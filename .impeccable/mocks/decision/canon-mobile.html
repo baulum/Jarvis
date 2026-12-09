@@ -1,0 +1,37 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Kategorie-Standard · Handy</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#18181B;--dim:#5F5F67;--line:#E6E6EA;--blue:#2563EB;--red:#DC2626;--amber:#B45309}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:390px;height:844px;overflow:hidden}
+body{font-family:Inter,sans-serif;background:#fff;color:var(--ink);font-size:15px;line-height:1.5;display:flex;flex-direction:column}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.sb{height:30px;padding:8px 22px 0;font-size:13px;font-weight:600;display:flex;justify-content:space-between}
+.top{height:56px;display:flex;align-items:center;padding:0 8px;gap:4px;border-bottom:1px solid var(--line)}
+.ib{width:44px;height:44px;display:grid;place-items:center;border-radius:50%}
+.model{font-weight:600}.model span{font-weight:400;color:var(--dim)}
+.kill{margin-left:auto;color:var(--red)}
+.banner{margin:12px 16px 0;border:1px solid #FCD34D;background:#FFFBEB;border-radius:12px;padding:12px 14px;display:flex;align-items:center;gap:12px}
+.banner div{flex:1}.banner small{font-size:12px;color:var(--amber);font-weight:600}.banner b{display:block;font-size:14px;font-weight:600;line-height:1.3}
+.btn{height:40px;padding:0 14px;border-radius:8px;background:var(--blue);color:#fff;font-weight:600;font-size:13.5px;display:grid;place-items:center}
+.run{margin:8px 16px 0;display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--dim);padding:10px 14px;border:1px solid var(--line);border-radius:12px}
+.run i{width:8px;height:8px;border-radius:50%;background:var(--blue);animation:pulse 1.4s ease-in-out infinite}@keyframes pulse{50%{opacity:.3}}
+.thread{flex:1;padding:18px 16px 0;display:flex;flex-direction:column;gap:18px;min-height:0;overflow:hidden}
+.me{align-self:flex-end;max-width:290px;background:#F2F2F4;border-radius:18px;padding:10px 14px}
+.composer{margin:8px 12px 14px;border:1px solid var(--line);border-radius:24px;padding:10px 8px 8px 16px;box-shadow:0 4px 16px rgba(0,0,0,.05)}
+.composer .ph{color:var(--dim);height:34px}
+.tools{display:flex;align-items:center;gap:6px}.send{width:40px;height:40px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center}
+.ghost{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<svg style="display:none"><symbol id="mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol><symbol id="up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol><symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></symbol><symbol id="pwr" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></symbol></svg>
+<div class="sb"><span>11:42</span><span>5G · 82 %</span></div>
+<div class="top"><span class="ib"><svg class="i"><use href="#menu"/></svg></span><span class="model">Jarvis <span>Sonnet 5.5</span></span><span class="ib kill"><svg class="i"><use href="#pwr"/></svg></span></div>
+<div class="banner"><div><small>Freigabe nötig · Risiko hoch</small><b>Blogbeitrag auf parissis-taxi.de veröffentlichen</b></div><span class="btn">Prüfen</span></div>
+<div class="run"><i></i>2 Aufträge laufen · CSV-Export, Search-Console-Bericht</div>
+<div class="thread">
+  <div class="me">Und im Lead-Tool ist der CSV-Export kaputt, Umlaute kommen falsch an.</div>
+  <div>Gefunden: Der Export schreibt Latin-1 statt UTF-8. Ich repariere das in einem eigenen Branch und melde mich, sobald die Tests grün sind.</div>
+</div>
+<div class="composer"><div class="ph">Nachricht an Jarvis</div><div class="tools"><span class="ghost"><svg class="i"><use href="#plus"/></svg></span><span class="ghost" style="margin-left:auto"><svg class="i"><use href="#mic"/></svg></span><span class="send"><svg class="i"><use href="#up"/></svg></span></div></div>
+</body></html>

@@ -1,0 +1,49 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>ChatGPT-Richtung · Auftragsspalte · Handy</title>
+<style>
+:root{--bg:#212121;--raise:#2A2A2A;--field:#303030;--text:#ECECEC;--dim:#AFAFAF;--faint:#A0A0A0;--line:rgba(255,255,255,.09);--blue:#6EA8FE;--amber:#F2B440;--red:#F26B5E;--green:#5BC98C}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:390px;height:844px;overflow:hidden}
+body{font-family:ui-sans-serif,-apple-system,Roboto,"Segoe UI",sans-serif;background:var(--bg);color:var(--text);font-size:15.5px;line-height:1.55;position:relative;-webkit-font-smoothing:antialiased}
+svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.sb{height:30px;padding:8px 22px 0;font-size:13px;font-weight:600;display:flex;justify-content:space-between}
+.top{height:56px;display:flex;align-items:center;padding:0 6px}
+.ib{width:48px;height:48px;display:grid;place-items:center;border-radius:50%}
+.model{font-size:17px;font-weight:600}.model span{color:var(--dim);font-weight:400}
+.log{padding:10px 16px;display:flex;flex-direction:column;gap:18px}
+.u{align-self:flex-end;max-width:290px;background:var(--field);border-radius:20px;padding:9px 16px}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.5);animation:fade .5s ease both}
+@keyframes fade{from{opacity:0}}
+.sheet{position:absolute;left:0;right:0;bottom:0;height:520px;background:#1C1C1C;border-radius:26px 26px 0 0;padding:10px 16px 0;box-shadow:0 -20px 50px rgba(0,0,0,.5);animation:sheet .75s cubic-bezier(.32,1.25,.5,1) both}
+@keyframes sheet{from{transform:translateY(100%)}to{transform:none}}
+.grab{width:40px;height:5px;border-radius:3px;background:#555;margin:0 auto 14px}
+.sheet h2{font-size:20px;font-weight:600;display:flex;justify-content:space-between;align-items:baseline}.sheet h2 span{font-size:12.5px;font-weight:400;color:var(--faint)}
+.seg{display:flex;background:#262626;border-radius:12px;padding:3px;font-size:13.5px;margin:12px 0 14px}.seg span{flex:1;text-align:center;padding:8px 0;border-radius:10px;color:var(--dim)}.seg .on{background:#3A3A3A;color:var(--text);font-weight:600}
+.ask{background:var(--raise);border-radius:18px;padding:16px;box-shadow:0 0 0 1px rgba(242,180,64,.4)}
+.ask small{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--amber);font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--amber);animation:ping 1.6s cubic-bezier(.16,1,.3,1) infinite}
+@keyframes ping{from{box-shadow:0 0 0 0 rgba(242,180,64,.6)}to{box-shadow:0 0 0 8px rgba(242,180,64,0)}}
+.ask h3{font-size:16px;font-weight:600;line-height:1.3;margin:6px 0 12px}
+.btns{display:flex;gap:8px}.btn{flex:1;height:48px;border-radius:999px;display:grid;place-items:center;font-weight:600;font-size:15px}
+.btn.p{background:#fff;color:#000}.btn.s{box-shadow:inset 0 0 0 1px rgba(255,255,255,.22)}
+.job{display:flex;gap:12px;padding:14px 2px;border-bottom:1px solid var(--line)}
+.ring{width:20px;height:20px;flex:none;margin-top:2px}.ring .p{transform-origin:10px 10px;animation:spin 2.4s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.job b{display:block;font-size:15px;font-weight:600;line-height:1.3}.job span{font-size:13.5px;color:var(--dim)}
+.bar{height:3px;border-radius:2px;background:#333;margin-top:8px;position:relative;overflow:hidden}.bar i{position:absolute;inset:0 auto 0 0;background:var(--blue)}
+.bar i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);animation:sweep 1.6s linear infinite}
+@keyframes sweep{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<svg style="display:none"><symbol id="menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></symbol><symbol id="pen" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol></svg>
+<div class="sb"><span>11:42</span><span>5G · 82 %</span></div>
+<div class="top"><span class="ib"><svg class="i"><use href="#menu"/></svg></span><span class="model">Jarvis <span>Sonnet 5.5</span></span><span class="ib" style="margin-left:auto"><svg class="i"><use href="#pen"/></svg></span></div>
+<div class="log"><div class="u">Und im Lead-Tool ist der CSV-Export kaputt, Umlaute kommen falsch an.</div><div>Gefunden: Der Export schreibt Latin-1 statt UTF-8. Ich repariere das in einem eigenen Branch und melde mich, sobald die Tests grün sind.</div></div>
+<div class="scrim"></div>
+<section class="sheet"><div class="grab"></div>
+  <h2>Aufträge <span>Beispieldaten</span></h2>
+  <div class="seg"><span class="on">Laufen 2</span><span>Warten 1</span><span>Fertig 6</span></div>
+  <div class="ask"><small><span class="dot"></span>Freigabe nötig · Risiko hoch</small><h3>Blogbeitrag auf parissis-taxi.de veröffentlichen</h3><div class="btns"><span class="btn s">Ablehnen</span><span class="btn p">Freigeben</span></div></div>
+  <div class="job"><svg class="ring" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="none" stroke="#444" stroke-width="2"/><circle class="p" cx="10" cy="10" r="8" fill="none" stroke="var(--blue)" stroke-width="2" stroke-dasharray="30 50" stroke-linecap="round"/></svg><div style="flex:1"><b>CSV-Export reparieren</b><span>Tests laufen, 41 von 63 · 7 min</span><div class="bar"><i style="width:62%"></i></div></div></div>
+  <div class="job" style="border:0"><svg class="ring" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="none" stroke="#444" stroke-width="2"/><circle class="p" cx="10" cy="10" r="8" fill="none" stroke="var(--blue)" stroke-width="2" stroke-dasharray="22 50" stroke-linecap="round"/></svg><div style="flex:1"><b>Search-Console-Bericht</b><span>Bericht schreiben · 2 min</span><div class="bar"><i style="width:55%"></i></div></div></div>
+</section>
+</body></html>

@@ -436,7 +436,7 @@ describe("ChatTimeline", () => {
     expect(screen.getAllByText("parallel")).toHaveLength(2);
     expect(container.querySelectorAll(".tool-track__bar")).toHaveLength(2);
     expect(screen.getByText("Zeitüberschreitung")).toBeTruthy(); // failure visible without expanding
-    const names = [...container.querySelectorAll(".tool-call .type-data.truncate")].map((n) => n.textContent);
+    const names = [...container.querySelectorAll(".tool-call .tool-name")].map((n) => n.textContent);
     expect(names).toEqual(["web_search", "calendar_list"]);
   });
 });

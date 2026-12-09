@@ -104,14 +104,14 @@ void main() {
       expect(find.text('1.0.0+3001.abc1234'), findsOneWidget);
       expect(find.textContaining('sobald Sie die App verlassen'), findsOneWidget);
       expect(find.text('— Neuer Updater'), findsOneWidget);
-      expect(find.text('JETZT INSTALLIEREN'), findsOneWidget);
-      expect(find.text('INSTALLATION ERLAUBEN'), findsOneWidget);
+      expect(find.text('Jetzt installieren'), findsOneWidget);
+      expect(find.text('Installation erlauben'), findsOneWidget);
 
-      await tester.tap(find.text('INSTALLATION ERLAUBEN'));
+      await tester.tap(find.text('Installation erlauben'));
       await tester.pump();
       expect(calls.where((c) => c.method == 'openSettings').single.arguments, {'kind': 'install'});
 
-      await tester.tap(find.text('JETZT INSTALLIEREN'));
+      await tester.tap(find.text('Jetzt installieren'));
       await tester.pump();
       expect(calls.any((c) => c.method == 'updateInstall'), isTrue);
     });
@@ -120,10 +120,10 @@ void main() {
       status = {'state': 'up_to_date', 'version_name': '1.0.0+3002.def5678', 'can_install': true, 'unattended': true};
       await pump(tester);
       expect(find.text('Aktuell'), findsOneWidget);
-      expect(find.text('JETZT INSTALLIEREN'), findsNothing);
-      expect(find.text('INSTALLATION ERLAUBEN'), findsNothing);
+      expect(find.text('Jetzt installieren'), findsNothing);
+      expect(find.text('Installation erlauben'), findsNothing);
 
-      await tester.tap(find.text('JETZT PRÜFEN'));
+      await tester.tap(find.text('Jetzt prüfen'));
       await tester.pump(const Duration(milliseconds: 50));
       expect(calls.where((c) => c.method == 'updateCheck').single.arguments, {'manual': true});
     });

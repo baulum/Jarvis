@@ -1,0 +1,54 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><title>ChatGPT-Richtung · Alles im Gespräch · Handy</title>
+<style>
+:root{--bg:#212121;--raise:#2A2A2A;--field:#303030;--text:#ECECEC;--dim:#AFAFAF;--faint:#A0A0A0;--line:rgba(255,255,255,.09);--blue:#6EA8FE;--amber:#F2B440;--green:#5BC98C}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:390px;height:844px;overflow:hidden}
+body{font-family:ui-sans-serif,-apple-system,Roboto,"Segoe UI",sans-serif;background:var(--bg);color:var(--text);font-size:15.5px;line-height:1.55;display:flex;flex-direction:column;-webkit-font-smoothing:antialiased}
+svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.sb{height:30px;padding:8px 22px 0;font-size:13px;font-weight:600;display:flex;justify-content:space-between}
+.top{height:56px;display:flex;align-items:center;padding:0 6px}
+.ib{width:48px;height:48px;display:grid;place-items:center;border-radius:50%}
+.model{font-size:17px;font-weight:600}.model span{color:var(--dim);font-weight:400}
+.log{flex:1;padding:8px 16px;display:flex;flex-direction:column;gap:16px;min-height:0;overflow:hidden}
+.u{align-self:flex-end;max-width:290px;background:var(--field);border-radius:20px;padding:9px 16px}
+.block{margin-top:10px;background:var(--raise);border-radius:16px;box-shadow:0 0 0 1px var(--line);overflow:hidden}
+.bh{display:flex;align-items:center;gap:10px;padding:12px 14px;font-size:14.5px}.bh b{font-weight:600}.bh .r{margin-left:auto;color:var(--dim);font-size:13px}
+.steps{padding:0 14px 12px 44px;display:flex;flex-direction:column;gap:4px;font-size:13.5px;color:var(--dim)}
+.steps div{display:flex;align-items:center;gap:8px;opacity:0;animation:in .5s cubic-bezier(.16,1,.3,1) forwards}.steps div:nth-child(2){animation-delay:.3s}.steps div:nth-child(3){animation-delay:.6s}
+@keyframes in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+.ok{color:var(--green)}
+.spin{width:13px;height:13px;border-radius:50%;border:2px solid rgba(255,255,255,.18);border-top-color:var(--text);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.ring{width:20px;height:20px;flex:none}.ring .p{transform-origin:10px 10px;animation:spin 2.4s linear infinite}
+.shim{background:linear-gradient(90deg,var(--dim) 0 40%,#fff 50%,var(--dim) 60% 100%) 0 0/300% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shim 2.2s linear infinite}
+@keyframes shim{from{background-position:100% 0}to{background-position:0 0}}
+.bar{height:3px;background:#3A3A3A;position:relative;overflow:hidden}.bar i{position:absolute;inset:0 auto 0 0;background:var(--blue)}
+.ask{background:var(--raise);border-radius:16px;padding:14px;box-shadow:0 0 0 1px rgba(242,180,64,.4);animation:rise .8s cubic-bezier(.16,1,.3,1) .4s both}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.ask small{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--amber);font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--amber);animation:ping 1.6s cubic-bezier(.16,1,.3,1) infinite}
+@keyframes ping{from{box-shadow:0 0 0 0 rgba(242,180,64,.6)}to{box-shadow:0 0 0 8px rgba(242,180,64,0)}}
+.ask h3{font-size:15.5px;font-weight:600;line-height:1.3;margin:6px 0 10px}
+.btns{display:flex;gap:8px}.btn{flex:1;height:46px;border-radius:999px;display:grid;place-items:center;font-weight:600;font-size:14.5px}.btn.p{background:#fff;color:#000}.btn.s{box-shadow:inset 0 0 0 1px rgba(255,255,255,.22)}
+.dock{display:flex;gap:8px;padding:6px 12px}
+.pill{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px 0 8px;border-radius:999px;background:#2A2A2A;box-shadow:0 0 0 1px var(--line);font-size:13px;color:var(--dim)}.pill b{color:var(--text)}.pill.w{color:var(--amber)}
+.composer{margin:4px 10px 14px;background:var(--field);border-radius:28px;padding:8px 8px 8px 16px;display:flex;align-items:center;gap:3px;min-height:56px}
+.composer i{width:3px;border-radius:2px;background:var(--text);animation:bar 1.1s ease-in-out infinite}
+@keyframes bar{50%{transform:scaleY(.3)}}
+.composer em{font-style:normal;color:var(--dim);font-size:14px;margin-left:10px;flex:1}
+.stop{width:44px;height:44px;border-radius:50%;background:#fff;display:grid;place-items:center;flex:none}.stop b{width:12px;height:12px;border-radius:2px;background:#000}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.steps div{opacity:1}}
+</style></head><body>
+<svg style="display:none"><symbol id="menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></symbol><symbol id="pen" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol><symbol id="chk" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol></svg>
+<div class="sb"><span>11:42</span><span>5G · 82 %</span></div>
+<div class="top"><span class="ib"><svg class="i"><use href="#menu"/></svg></span><span class="model">Jarvis <span>Sonnet 5.5</span></span><span class="ib" style="margin-left:auto"><svg class="i"><use href="#pen"/></svg></span></div>
+<div class="log">
+  <div class="u">Und im Lead-Tool ist der CSV-Export kaputt, Umlaute kommen falsch an.</div>
+  <div>Gefunden: Latin-1 statt UTF-8. Ich repariere das in einem eigenen Branch.
+    <div class="block"><div class="bh"><svg class="ring" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="none" stroke="#444" stroke-width="2"/><circle class="p" cx="10" cy="10" r="8" fill="none" stroke="var(--blue)" stroke-width="2" stroke-dasharray="30 50" stroke-linecap="round"/></svg><b>CSV-Export reparieren</b><span class="r">7 min</span></div>
+      <div class="steps"><div><svg class="i ok" style="width:15px"><use href="#chk"/></svg>Worktree angelegt</div><div><svg class="i ok" style="width:15px"><use href="#chk"/></svg>Export auf UTF-8 umgestellt</div><div><span class="spin"></span><span class="shim">Tests laufen, 41 von 63</span></div></div><div class="bar"><i style="width:62%"></i></div></div></div>
+  <div class="ask"><small><span class="dot"></span>Freigabe nötig · Risiko hoch</small><h3>Blogbeitrag auf parissis-taxi.de veröffentlichen</h3><div class="btns"><span class="btn s">Ablehnen</span><span class="btn p">Freigeben</span></div></div>
+</div>
+<div class="dock"><span class="pill"><svg class="ring" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="none" stroke="#444" stroke-width="2"/><circle class="p" cx="10" cy="10" r="8" fill="none" stroke="var(--blue)" stroke-width="2" stroke-dasharray="26 50" stroke-linecap="round"/></svg><b>2 laufen</b></span><span class="pill w"><span class="dot"></span>1 Freigabe</span></div>
+<div class="composer"><i style="height:10px"></i><i style="height:20px;animation-delay:.1s"></i><i style="height:26px;animation-delay:.2s"></i><i style="height:14px;animation-delay:.3s"></i><i style="height:22px;animation-delay:.4s"></i><i style="height:10px;animation-delay:.5s"></i><em>Hört zu …</em><span class="stop"><b></b></span></div>
+</body></html>

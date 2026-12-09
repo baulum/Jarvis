@@ -3,8 +3,8 @@ import { RemoteCoreForm, SignIn } from "./components/ConnectionForms";
 import { ErrorState } from "./components/ui";
 import { loadConnection, NeedsSignIn } from "./lib/connection";
 import { inTauri, isMac, nativeLog, onServices, onTrayAction, onTrayRequest } from "./lib/native";
-import { HoloApp } from "./holo/HoloApp";
-import { api, startRealtime, useApp } from "./store/app";
+import { AppShell } from "./shell/AppShell";
+import { api, startRealtime, useApp, type ViewId } from "./store/app";
 
 export function App() {
   const token = useApp((s) => s.token);
@@ -21,6 +21,12 @@ export function App() {
         setConnection(c);
         nativeLog(c.remote ? "remote core connection loaded" : "core token loaded");
         startRealtime();
+        // development only (stripped from production builds): ?view=…&session=… opens a view directly for UI review
+        if (import.meta.env.DEV) {
+          const q = new URLSearchParams(window.location.search);
+          const v = q.get("view");
+          if (v) useApp.setState({ view: v as ViewId, activeSessionId: q.get("session") });
+        }
         void useApp.getState().refreshStatus();
         api.greeting().then((g) => useApp.setState({ greeting: g.text })).catch(() => undefined);
       })
@@ -65,7 +71,7 @@ export function App() {
           {inTauri() && !isMac() ? (
             <RemoteCoreForm onSaved={connect} />
           ) : (
-            <p className="text-sm text-ink-dim">Einmalig einrichten: <span className="type-data">scripts/setup.sh</span> (legt Zugangsschlüssel an und installiert die App).</p>
+            <p className="text-sm text-ink-dim">Einmalig einrichten: <span className="type-code">scripts/setup.sh</span> legt die Zugangsschlüssel an und installiert die App.</p>
           )}
         </div>
       </div>
@@ -73,5 +79,5 @@ export function App() {
   }
   if (!token) return <div className="h-full bg-void" />;
 
-  return <HoloApp />;
+  return <AppShell />;
 }

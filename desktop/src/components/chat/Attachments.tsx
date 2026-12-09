@@ -1,6 +1,6 @@
 // Attachments in the chat: the paper clip and the chips of the message being written, the drop overlay, and the
 // files of a sent message (image thumbnails, document chips) in the conversation.
-import { FolderOpen, ImageOff, Loader2, Paperclip, RotateCw, X } from "lucide-react";
+import { FolderOpen, ImageOff, Loader2, Plus, RotateCw, X } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { useChatFile, useFileManager, useRevealInFinder } from "../../hooks/useChatFile";
 import type { DraftAttachment } from "../../hooks/useAttachmentDraft";
@@ -20,7 +20,7 @@ export function AttachButton({ onFiles, disabled, className = "" }: { onFiles: (
         onClick={() => input.current?.click()}
         className={className}
       >
-        <Paperclip className="size-4" strokeWidth={1.7} />
+        <Plus className="size-[18px]" strokeWidth={1.8} />
       </IconButton>
       <input
         ref={input}
@@ -95,9 +95,9 @@ export function DropOverlay({ active, rounded = "rounded-[inherit]" }: { active:
   return (
     <div
       aria-hidden
-      className={`pointer-events-none absolute inset-1 z-20 flex flex-col items-center justify-center gap-1 border border-dashed border-arc-dim/80 bg-void/85 ${rounded}`}
+      className={`pointer-events-none absolute inset-1 z-20 flex flex-col items-center justify-center gap-1 border-2 border-dashed border-seam-hi bg-void/90 ${rounded}`}
     >
-      <Paperclip className="size-4 text-arc" strokeWidth={1.7} />
+      <Plus className="size-5 text-ink" strokeWidth={1.8} />
       <span className="text-sm text-ink">Loslassen zum Anhängen</span>
       <span className="type-data text-ink-faint">
         bis {MAX_ATTACHMENTS} Dateien · je {formatBytes(MAX_ATTACHMENT_BYTES)}
