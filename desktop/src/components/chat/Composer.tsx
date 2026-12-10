@@ -2,11 +2,13 @@
 // Text with slash commands and attachments; voice right inside: the white button starts and stops listening,
 // the mic button mutes. While Jarvis listens or speaks, the field turns into a live waveform of the real level.
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowUp, Loader2, Mic, MicOff, Square } from "lucide-react";
+import { ArrowUp, Loader2, Mic, MicOff, Square, TextCursorInput } from "lucide-react";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useBrain } from "../../holo/store";
 import { useAttachmentDraft } from "../../hooks/useAttachmentDraft";
 import { useSlash } from "../../hooks/useSlash";
+import { insertDictation, onDictation } from "../../lib/dictation";
+import { logoAction } from "../../lib/voiceLogo";
 import { api, useApp } from "../../store/app";
 import { AttachButton, AttachmentTray, DropOverlay } from "./Attachments";
 
@@ -71,6 +73,8 @@ export const Composer = forwardRef<
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [ptt, setPtt] = useState(false);
+  const [dictating, setDictating] = useState<"off" | "recording" | "transcribing">("off");
+  const dictatingRef = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }), []);
   const onAttachErrors = useCallback(
@@ -117,8 +121,12 @@ export const Composer = forwardRef<
     }
   }
 
+  // What the logo does follows the daemon's state, not a local flag (a recording started by the wake word
+  // must end with the next press, too).
+  const action = logoAction({ online: Boolean(voice.connected), muted: Boolean(voice.muted), state: voice.state, localListening: ptt, running });
+
   async function toggleListening() {
-    const on = !ptt;
+    const on = action !== "stop_listening";
     setPtt(on);
     try {
       await api.voiceCommand(on ? "ptt_start" : "ptt_stop");
@@ -127,6 +135,82 @@ export const Composer = forwardRef<
       pushToast({ tone: "bad", title: "Sprachsteuerung nicht erreichbar", body: (e as Error).message });
     }
   }
+
+  async function stopAll() {
+    setPtt(false);
+    endDictation();
+    try {
+      await api.interruptChat(); // the running answer and the speech, in one call
+    } catch {
+      await api.voiceCommand("interrupt").catch(() => undefined);
+    }
+  }
+
+  function endDictation() {
+    dictatingRef.current = false;
+    setDictating("off");
+  }
+
+  async function toggleDictation() {
+    if (dictatingRef.current) {
+      setDictating("transcribing");
+      try {
+        await api.voiceCommand("dictate_stop");
+      } catch (e) {
+        endDictation();
+        pushToast({ tone: "bad", title: "Diktat", body: (e as Error).message });
+      }
+      return;
+    }
+    dictatingRef.current = true;
+    setDictating("recording");
+    input.current?.focus();
+    try {
+      await api.voiceCommand("dictate_start");
+    } catch (e) {
+      endDictation();
+      pushToast({ tone: "bad", title: "Diktat nicht gestartet", body: (e as Error).message });
+    }
+  }
+
+  // the transcript arrives from the Core and lands in the field, editable and unsent
+  useEffect(
+    () =>
+      onDictation((text) => {
+        if (!dictatingRef.current) return;
+        endDictation();
+        const el = input.current;
+        const start = el?.selectionStart ?? draft.length;
+        const end = el?.selectionEnd ?? start;
+        const res = insertDictation(draft, text, start, end);
+        setDraft(res.value);
+        requestAnimationFrame(() => {
+          el?.focus();
+          el?.setSelectionRange(res.caret, res.caret);
+        });
+      }),
+    [draft],
+  );
+
+  // nothing may stay "dictating": when the daemon is idle again and no text came (silence, error), the button resets
+  useEffect(() => {
+    if (dictating !== "off" && voice.state && !["listening", "recording", "thinking"].includes(voice.state)) {
+      const t = setTimeout(endDictation, 2500);
+      return () => clearTimeout(t);
+    }
+  }, [dictating, voice.state]);
+
+  // keyboard: Ctrl/Cmd + Shift + D starts and ends dictation
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        void toggleDictation();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   async function toggleMute() {
     try {
@@ -144,11 +228,13 @@ export const Composer = forwardRef<
     }
   }, [ptt, voice.state]);
 
-  const listening = voice.state === "listening" || voice.state === "recording" || ptt;
+  const listening = voice.state === "listening" || voice.state === "recording" || ptt || dictating === "recording";
   const speaking = voice.state === "speaking";
   const voiceOk = Boolean(voice.connected) && !voice.muted;
   const hasContent = draft.trim().length > 0 || attach.items.length > 0;
-  const live = (listening || speaking) && !hasContent;
+  const thinkingVoice = voice.state === "thinking";
+  const live = (listening || speaking || thinkingVoice) && !hasContent;
+  const showStop = running || action === "interrupt";
   const hero = size === "hero";
 
   return (
@@ -202,7 +288,9 @@ export const Composer = forwardRef<
               aria-live="polite"
             >
               <LiveWave source={speaking ? "output" : "input"} />
-              <span className="text-[0.9375rem] text-ink-dim">{speaking ? "Jarvis spricht …" : "Ich höre zu …"}</span>
+              <span className="text-[0.9375rem] text-ink-dim">
+                {speaking ? "Jarvis spricht …" : dictating === "recording" ? "Diktat läuft …" : voice.state === "thinking" ? "Denkt nach …" : "Ich höre zu …"}
+              </span>
             </motion.div>
           )}
         </AnimatePresence>
@@ -220,6 +308,17 @@ export const Composer = forwardRef<
           >
             {voice.muted ? <MicOff className="size-[18px]" strokeWidth={1.8} /> : <Mic className="size-[18px]" strokeWidth={1.8} />}
           </button>
+          <button
+            type="button"
+            onClick={() => void toggleDictation()}
+            disabled={!voiceOk || speaking}
+            aria-label={dictating === "recording" ? "Diktat beenden" : "Diktieren"}
+            aria-pressed={dictating === "recording"}
+            title={!voiceOk ? "Sprachdienst nicht verbunden oder Mikrofon stumm" : dictating === "recording" ? "Diktat beenden (Strg/Cmd+Umschalt+D)" : "Diktieren: Text landet im Feld (Strg/Cmd+Umschalt+D)"}
+            className={`flex size-9 items-center justify-center rounded-full transition-[background-color,color,transform] hover:bg-plate-hi active:scale-95 disabled:opacity-35 ${dictating === "recording" ? "bg-plate-hi text-ink" : "text-ink-dim hover:text-ink"}`}
+          >
+            {dictating === "transcribing" ? <Loader2 className="spin-slow size-[18px]" /> : <TextCursorInput className="size-[18px]" strokeWidth={1.8} />}
+          </button>
           <AnimatePresence mode="popLayout" initial={false}>
             {hasContent ? (
               <motion.button
@@ -235,7 +334,7 @@ export const Composer = forwardRef<
               >
                 {sending ? <Loader2 className="spin-slow size-4" /> : <ArrowUp className="size-[18px]" strokeWidth={2.2} />}
               </motion.button>
-            ) : running || speaking ? (
+            ) : showStop ? (
               <motion.button
                 key="stop"
                 type="button"
@@ -243,9 +342,9 @@ export const Composer = forwardRef<
                 animate={{ scale: 1, opacity: 1 }}
                 exit={{ scale: 0.6, opacity: 0 }}
                 transition={{ type: "spring", stiffness: 600, damping: 30 }}
-                onClick={() => void api.interruptChat().catch(() => undefined)}
-                aria-label={running ? "Antwort abbrechen" : "Sprachausgabe stoppen"}
-                title={running ? "Antwort abbrechen (stoppt auch die Sprachausgabe)" : "Sprachausgabe stoppen"}
+                onClick={() => void stopAll()}
+                aria-label={running ? "Antwort abbrechen" : speaking ? "Sprachausgabe stoppen" : "Abbrechen"}
+                title={running ? "Antwort abbrechen (stoppt auch die Sprachausgabe)" : speaking ? "Sprachausgabe stoppen" : "Abbrechen"}
                 className="flex size-9 items-center justify-center rounded-full bg-arc text-void hover:bg-white active:scale-95"
               >
                 <Square className="size-3.5 fill-current" />
@@ -258,7 +357,7 @@ export const Composer = forwardRef<
                 animate={{ scale: 1, opacity: 1 }}
                 exit={{ scale: 0.6, opacity: 0 }}
                 transition={{ type: "spring", stiffness: 600, damping: 30 }}
-                disabled={!voiceOk}
+                disabled={!voiceOk && !listening}
                 onClick={() => void toggleListening()}
                 aria-label={listening ? "Zuhören beenden" : "Sprechen"}
                 aria-pressed={listening}

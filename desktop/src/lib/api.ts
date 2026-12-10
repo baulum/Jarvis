@@ -346,7 +346,7 @@ export function createApi(opts: ApiOptions) {
     settings: () => get<SettingsResponse>("/settings"),
 
     // voice
-    voiceCommand: (action: "mute" | "unmute" | "ptt_start" | "ptt_stop" | "interrupt") =>
+    voiceCommand: (action: "mute" | "unmute" | "ptt_start" | "ptt_stop" | "dictate_start" | "dictate_stop" | "interrupt") =>
       post<{ ok: boolean }>("/voice/command", { action }),
     wakeup: () => get<WakeupSettings>("/voice/wakeup"),
     setWakeup: (body: Partial<Pick<WakeupSettings, "enabled" | "sound" | "volume" | "apps">>) =>

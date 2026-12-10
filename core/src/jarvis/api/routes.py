@@ -1421,13 +1421,14 @@ async def voice_stt(request: Request, st: AppState = StateDep, p: Principal = Re
 
 
 class VoiceCommand(BaseModel):
-    action: str  # ptt_start | ptt_stop | mute | unmute | interrupt | say
+    action: str  # ptt_start | ptt_stop | dictate_start | dictate_stop | mute | unmute | interrupt | say
     text: str | None = None
 
 
 @router.post("/voice/command")
 async def voice_command(body: VoiceCommand, p: Principal = Actor) -> dict[str, bool]:
-    if body.action not in ("ptt_start", "ptt_stop", "mute", "unmute", "interrupt", "say"):
+    actions = ("ptt_start", "ptt_stop", "dictate_start", "dictate_stop", "mute", "unmute", "interrupt", "say")
+    if body.action not in actions:
         raise HTTPException(400, "unknown action")
     await bus.publish("voice.command", action=body.action, text=body.text)
     if body.action == "say" and body.text:
@@ -1508,6 +1509,17 @@ class VoiceStatus(BaseModel):
     mic_permission: str | None = None
     level: float | None = None
     detail: str | None = None
+
+
+class VoiceDictation(BaseModel):
+    text: str = Field(max_length=20_000)
+
+
+@router.post("/voice/dictation")
+async def voice_dictation(body: VoiceDictation, p: Principal = Reader) -> dict[str, bool]:
+    """Transcript of a dictation from the voice daemon; apps put it into the input field (nothing is sent)."""
+    await bus.publish("voice.dictation", text=body.text)
+    return {"ok": True}
 
 
 @router.post("/voice/status")

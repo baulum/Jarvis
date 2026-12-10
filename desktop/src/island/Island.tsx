@@ -31,7 +31,7 @@ const SHRINK: Transition = { type: "spring", duration: 0.34, bounce: 0 };
 const FADE_IN = { duration: 0.18, ease: [0.23, 1, 0.32, 1] as const };
 const FADE_OUT = { duration: 0.14, ease: [0.23, 1, 0.32, 1] as const };
 
-export type IslandViewState = Pick<IslandState, "open" | "phase" | "online" | "muted" | "error" | "transcript" | "recording">;
+export type IslandViewState = Pick<IslandState, "open" | "phase" | "online" | "muted" | "error" | "transcript" | "recording"> & { toggled?: boolean };
 
 interface Props {
   state: IslandViewState;
@@ -40,6 +40,8 @@ interface Props {
   /** key that summons Jarvis, for the hint ("Fn", "⌥ Leertaste") */
   keyLabel: string;
   onExitComplete?: () => void;
+  /** the logo was pressed (interrupt, end the recording, or start listening) */
+  onLogo?: () => void;
   /** where the pill will be (window coordinates): clicks outside go through to the app below */
   onRect?: (rect: HitRect) => void;
 }
@@ -53,7 +55,7 @@ function headline(mode: RingMode, s: IslandViewState, keyLabel: string): { title
     case "error":
       return { title: s.error ?? "Etwas ist schiefgegangen" };
     case "listening":
-      return { title: "Hört zu", sub: "Loslassen zum Senden" };
+      return { title: "Hört zu", sub: s.toggled ? "Logo tippen zum Senden" : "Loslassen zum Senden" };
     case "thinking":
       return { title: "Denkt nach" };
     case "speaking":
@@ -63,7 +65,7 @@ function headline(mode: RingMode, s: IslandViewState, keyLabel: string): { title
   }
 }
 
-export function Island({ state, thread, geometry, keyLabel, onExitComplete, onRect }: Props) {
+export function Island({ state, thread, geometry, keyLabel, onExitComplete, onLogo, onRect }: Props) {
   const reduce = useReducedMotion();
   const mode = ringMode(state);
   const { title, sub } = headline(mode, state, keyLabel);
@@ -126,7 +128,7 @@ export function Island({ state, thread, geometry, keyLabel, onExitComplete, onRe
             style={reduce ? { width, height, borderRadius: 26 } : undefined}
           >
             <div ref={content} className="island-content" style={{ width }}>
-              <IslandRing mode={mode} />
+              <IslandRing mode={mode} onPress={onLogo} />
               <div className="island-body">
                 <div className="island-head" role="status" aria-live="polite">
                   <span className={`island-title ${mode === "thinking" ? "shimmer" : ""} ${mode === "error" ? "island-title--error" : ""}`}>{title}</span>

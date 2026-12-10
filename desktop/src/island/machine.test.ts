@@ -177,3 +177,59 @@ describe("closing", () => {
     expect(play({ ...online, open: true, phase: "speaking" }, [{ type: "timeout" }]).s.open).toBe(true);
   });
 });
+
+describe("logo press", () => {
+  const open: IslandState = { ...online, open: true };
+  const logo: IslandEvent = { type: "logo" };
+
+  it("stops speech at once and returns to ready (listening for Sir)", () => {
+    for (const phase of ["speaking", "processing"] as const) {
+      const { s, effects } = play({ ...open, phase }, [logo]);
+      expect(effects).toEqual(["interrupt"]);
+      expect(s.phase).toBe("idle");
+      expect(s.recording).toBe(false);
+    }
+  });
+
+  it("ends a recording and processes the utterance", () => {
+    const start = play(open, [logo]);
+    expect(start.effects).toEqual(["ptt.start"]);
+    expect(start.s).toMatchObject({ phase: "listening", recording: true, toggled: true });
+    const end = play(start.s, [logo]);
+    expect(end.effects).toEqual(["ptt.stop"]);
+    expect(end.s).toMatchObject({ phase: "processing", recording: false });
+  });
+
+  it("ends a recording by pause detection that the daemon started (wake word)", () => {
+    const { s, effects } = play(open, [{ type: "voice", state: "listening" }, logo]);
+    expect(effects).toEqual(["ptt.stop"]);
+    expect(s.phase).toBe("processing");
+  });
+
+  it("does nothing while closed, reports offline and muted", () => {
+    expect(play(online, [logo]).effects).toEqual([]);
+    expect(play({ ...open, online: false }, [logo]).s.phase).toBe("error");
+    expect(play({ ...open, muted: true }, [logo]).s.phase).toBe("error");
+  });
+
+  it("never hangs: the daemon moving on ends a toggled recording, so does a lost connection", () => {
+    const rec = play(open, [logo]).s;
+    expect(play(rec, [{ type: "voice", state: "idle" }]).s.recording).toBe(true); // a late idle must not cut it
+    const done = play(rec, [{ type: "voice", state: "thinking" }]).s;
+    expect(done).toMatchObject({ recording: false, phase: "processing" });
+    expect(play(rec, [{ type: "online", online: false }]).s).toMatchObject({ recording: false, phase: "error" });
+    expect(play(rec, [{ type: "escape" }]).effects).toEqual(["ptt.stop", "interrupt"]);
+  });
+
+  it("returns to ready after speech, thinking and interrupt in sequence", () => {
+    const { s } = play(open, [
+      { type: "voice", state: "thinking" },
+      { type: "voice", state: "speaking" },
+      logo,
+      { type: "voice", state: "listening" },
+      { type: "voice", state: "idle" },
+    ]);
+    expect(s.phase).toBe("idle");
+    expect(s.recording).toBe(false);
+  });
+});

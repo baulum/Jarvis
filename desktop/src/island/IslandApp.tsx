@@ -84,7 +84,9 @@ export function IslandApp() {
     if (!useIsland.getState().open) void hideIsland();
   }, []);
 
+  const onLogo = useCallback(() => useIsland.getState().dispatch({ type: "logo" }), []);
+
   const keyLabel = settings && !settings.fn_enabled && settings.fallback_enabled ? shortcutLabel(settings.fallback_shortcut) : "Fn";
 
-  return <Island state={state} thread={thread} geometry={geometry} keyLabel={keyLabel} onExitComplete={onExitComplete} onRect={reportHitRect} />;
+  return <Island state={state} thread={thread} geometry={geometry} keyLabel={keyLabel} onExitComplete={onExitComplete} onLogo={onLogo} onRect={reportHitRect} />;
 }

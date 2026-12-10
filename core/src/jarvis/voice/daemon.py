@@ -73,6 +73,7 @@ class Reply:
     agent_turn: bool = False  # an agent run belongs to it (not a fixed text like a notification)
     held: list[bytes] = field(default_factory=list)  # audio that arrived while a barge-in was being checked
     paused: bool = False  # a barge-in paused the speaker (``AudioIO.hold``) instead of dropping what was queued
+    cancelled: bool = False  # interrupted for good: late audio and messages of this reply are dropped
 
 
 def power_up(rate: int = PLAY_RATE) -> bytes:
@@ -126,6 +127,9 @@ class VoiceDaemon:
         self._primed: npt.NDArray[np.int16] | None = None  # audio of a barge-in, start of the next utterance
         self._barged: Reply | None = None  # silenced by a barge-in that may be his own voice; its run goes on
         self._interrupt = asyncio.Event()
+        self.dictation = False  # the running recording is dictation: the text goes to the input field, not to the agent
+        self._finish_listen = asyncio.Event()  # "stop recording now" while the endpointer (no push-to-talk) listens
+        self._abort_turn = False  # interrupted while the utterance was still being transcribed
         self._spoken: collections.deque[str] = collections.deque(maxlen=4)  # what Jarvis said last (echo check)
         self._playback_ended = 0.0  # perf_counter when the last reply stopped being audible
 
@@ -246,7 +250,7 @@ class VoiceDaemon:
             if self._barged is not None and msg and msg[0] == self._barged.tag:
                 self._barged.held.append(msg[1:])  # played if the barge-in turns out not to be Sir
                 return
-            if r is None or not msg or msg[0] != r.tag or self.audio is None:
+            if r is None or r.cancelled or not msg or msg[0] != r.tag or self.audio is None:
                 return  # stale chunk of an interrupted reply
             if r.first_audio is None:
                 r.first_audio = time.perf_counter()
@@ -257,7 +261,7 @@ class VoiceDaemon:
         data = json.loads(msg)
         tag = int(data.get("tag", -1))
         r = next((x for x in (self.reply, self._barged) if x is not None and x.tag == tag), None)
-        if r is None:
+        if r is None or r.cancelled:
             return
         kind = data.get("type")
         if kind == "session":
@@ -283,13 +287,29 @@ class VoiceDaemon:
             self.ptt = True
             await self.interrupt()
         elif action == "ptt_stop":
-            self.ptt = False
+            if self.ptt:
+                self.ptt = False
+            elif self.state == "listening":
+                self._finish_listen.set()  # recording by pause detection: end it now and process what was said
+        elif action == "dictate_start" and not self.muted:
+            self.dictation = True
+            self.ptt = True
+            await self.interrupt()
+        elif action == "dictate_stop":
+            if self.ptt:
+                self.ptt = False
+            elif self.dictation:
+                self._finish_listen.set()
         elif action == "interrupt":
             await self.interrupt()
 
     async def interrupt(self) -> None:
         """Stop speaking now; the core cancels synthesis and the agent run."""
         r = self.reply
+        if r is not None:
+            r.cancelled = True  # before the flush: chunks arriving meanwhile must not refill the queue
+        elif self.state in ("thinking", "recording"):
+            self._abort_turn = True  # no reply yet: the utterance is still being transcribed
         if self.audio is not None:
             await self.audio.flush()
         await self._cancel_barged()
@@ -299,6 +319,8 @@ class VoiceDaemon:
             r.error = r.error or "interrupted"
             r.ended.set()
         self._interrupt.set()
+        if self.state in ("speaking", "thinking", "recording") and (r is None or r.agent_turn):
+            await self.set_state("listening")  # the conversation is open again; nothing stays on "speaking"/"thinking"
 
     async def _cancel_barged(self) -> None:
         """Sir really spoke over Jarvis: now the answer silenced by the barge-in is cancelled (speech + agent run)."""
@@ -447,6 +469,7 @@ class VoiceDaemon:
     ) -> tuple[npt.NDArray[np.int16] | None, str | None, dict[str, float]]:
         """Record one utterance. Returns (audio, transcript-if-already-known, timing marks)."""
         marks: dict[str, float] = {}
+        self._finish_listen.clear()
         if self.ptt:
             collected: list[npt.NDArray[np.int16]] = []
             while self.ptt and sum(c.size for c in collected) < RATE * self.cfg.max_utterance_s:
@@ -488,6 +511,17 @@ class VoiceDaemon:
                     spec = None
             if self.ptt:  # PTT pressed while listening → switch modes
                 return await self.listen(require_speech_within)
+            if self._finish_listen.is_set():  # Sir ended the recording himself
+                self._finish_listen.clear()
+                if spec is not None:
+                    spec.cancel()
+                if not ep.has_speech:
+                    return None, None, marks
+                marks["endpoint"] = time.perf_counter()
+                marks.setdefault("speech_end", marks["endpoint"])
+                audio = ep.audio()
+                marks["speech_start"] = marks["speech_end"] - audio.size / RATE
+                return audio, None, marks
             if not ep.active:
                 waited = time.perf_counter() - started
                 if (require_speech_within and waited > require_speech_within) or (
@@ -542,10 +576,23 @@ class VoiceDaemon:
     # ------------------------------------------------------------------ conversation
     async def handle_turn(self, audio: npt.NDArray[np.int16], text: str | None, marks: dict[str, float]) -> bool:
         """Returns True if the conversation should continue (follow-up window or barge-in)."""
+        self._abort_turn = False
         await self.set_state("thinking")
         if text is None:
             text = await self._stt(audio)
         marks["stt_done"] = time.perf_counter()
+        if self._abort_turn:  # interrupted while transcribing: drop it, the conversation stays open
+            self._abort_turn = False
+            self.dictation = False
+            logger.info("Turn interrupted before the answer started")
+            await self._cancel_barged()
+            return True
+        if self.dictation:  # dictation: the transcript goes to the input field, nothing reaches the agent
+            self.dictation = False
+            self.ptt = False
+            if text.strip():
+                await self._publish_dictation(text.strip())
+            return False
         if not text:  # noise or mumbling: stay in the conversation instead of dropping back to "ready"
             logger.info("Nothing understood; still listening")
             return await self._resume_barged()
@@ -558,6 +605,9 @@ class VoiceDaemon:
             return await self._resume_barged()
         await self._cancel_barged()  # Sir spoke: the answer he talked over is cancelled now
         logger.info("Heard: %s", text)
+        if self._abort_turn:
+            self._abort_turn = False
+            return True
         if is_stop_command(text):  # "Stopp": whatever is still playing ends, nothing goes to the agent
             logger.info("Stop command")
             await self.interrupt()
@@ -581,6 +631,12 @@ class VoiceDaemon:
             self.reply = None
         await self._report(r, marks, text, outcome)
         return outcome in ("done", "barge_in")
+
+    async def _publish_dictation(self, text: str) -> None:
+        try:
+            await self.http.post("/api/voice/dictation", json={"text": text})
+        except httpx.HTTPError as e:
+            logger.warning("Dictation could not be delivered: %s", e)
 
     def _own_voice(self, text: str, marks: dict[str, float]) -> bool:
         """Jarvis' own voice coming back: while/right after he spoke, or words of the phrase a barge-in cut off."""

@@ -18,6 +18,7 @@ import {
   type ChatThread,
   type MessageData,
 } from "../lib/timeline";
+import { emitDictation } from "../lib/dictation";
 import { notificationTarget } from "../lib/targets";
 import type { Approval, BusEvent, CodingLogLine, LogEntry, SystemStatus, VoiceState } from "../lib/types";
 
@@ -358,6 +359,10 @@ export function handleBusEvent(ev: BusEvent): void {
   }
   if (type === "voice.status") {
     useApp.setState((s) => ({ voice: applyVoiceStatus(s.voice, ev) }));
+    return;
+  }
+  if (type === "voice.dictation") {
+    if (typeof d.text === "string") emitDictation(d.text);
     return;
   }
   if (type === "voice.wakeup") {

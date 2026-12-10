@@ -199,6 +199,22 @@ body,
   justify-content: center;
   color: var(--color-ink);
 }
+.island-ring--press {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out, ease-out);
+}
+.island-ring--press:active {
+  transform: scale(0.94);
+}
+.island-ring--press:focus-visible {
+  outline: 2px solid var(--color-ink-dim, #9a9a9a);
+  outline-offset: 3px;
+}
 .island-ring[data-mode="listening"] {
   --ring: var(--color-ink);
 }

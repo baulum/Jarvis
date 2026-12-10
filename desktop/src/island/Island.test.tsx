@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The pill: headline per state, the conversation with tool calls in their real place (same rows as the chat),
 // Sir's fresh transcript fading in word by word, and the rectangle that catches clicks.
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("../store/app", async () => {
@@ -156,5 +156,21 @@ describe("wiring", () => {
     expect(voiceOnline("reconnecting", status, {})).toBe(false);
     expect(voiceOnline("open", { components: { voice_daemon: "offline" } } as never, { connected: true })).toBe(false);
     expect(voiceOnline("open", null, { connected: true })).toBe(true);
+  });
+});
+
+describe("Island logo", () => {
+  it("is a button that reports the press, and says what the press does", () => {
+    const onLogo = vi.fn();
+    render(<Island state={{ ...base, phase: "speaking" }} thread={null} geometry={geometry} keyLabel="Fn" onLogo={onLogo} />);
+    const logo = screen.getByRole("button", { name: /Spricht: Sprachausgabe stoppen/ });
+    fireEvent.click(logo);
+    expect(onLogo).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays a plain image without a handler", () => {
+    render(<Island state={base} thread={null} geometry={geometry} keyLabel="Fn" />);
+    expect(screen.queryByRole("button", { name: /Bereit/ })).toBeNull();
+    expect(screen.getByRole("img", { name: "Bereit" })).toBeTruthy();
   });
 });

@@ -37,7 +37,18 @@ export function JarvisMark({ size = 20 }: { size?: number }) {
   );
 }
 
-export function IslandRing({ mode, size = 38 }: { mode: RingMode; size?: number }) {
+/** What a press on the logo does in each mode (the tooltip and the screen reader say it). */
+const PRESS_LABEL: Record<RingMode, string> = {
+  idle: "Zuhören starten",
+  listening: "Aufnahme beenden und senden",
+  thinking: "Abbrechen",
+  speaking: "Sprachausgabe stoppen",
+  error: "Meldung schließen",
+  offline: "Nicht verbunden",
+  muted: "Mikrofon ist stumm",
+};
+
+export function IslandRing({ mode, size = 38, onPress }: { mode: RingMode; size?: number; onPress?: () => void }) {
   const ring = useRef<SVGGElement>(null);
   const halo = useRef<SVGCircleElement>(null);
   const reduce = useReducedMotion();
@@ -73,8 +84,8 @@ export function IslandRing({ mode, size = 38 }: { mode: RingMode; size?: number 
   const r = 17;
   const len = 2 * Math.PI * r;
   const dash = mode === "thinking" ? `${(len / 8) * 0.62} ${(len / 8) * 0.38}` : mode === "offline" || mode === "muted" ? "2.4 3.2" : undefined;
-  return (
-    <span className="island-ring" data-mode={mode} style={{ width: size, height: size }} role="img" aria-label={LABEL[mode]}>
+  const body = (
+    <>
       <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden>
         <circle ref={halo} className="island-ring__halo" cx={c} cy={c} r={r} />
         <g ref={ring} className="island-ring__main">
@@ -85,6 +96,26 @@ export function IslandRing({ mode, size = 38 }: { mode: RingMode; size?: number 
       <span className="island-ring__mark">
         <JarvisMark size={Math.round(size * 0.58)} />
       </span>
-    </span>
+    </>
+  );
+  if (!onPress) {
+    return (
+      <span className="island-ring" data-mode={mode} style={{ width: size, height: size }} role="img" aria-label={LABEL[mode]}>
+        {body}
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="island-ring island-ring--press"
+      data-mode={mode}
+      style={{ width: size, height: size }}
+      onClick={onPress}
+      aria-label={`${LABEL[mode]}: ${PRESS_LABEL[mode]}`}
+      title={PRESS_LABEL[mode]}
+    >
+      {body}
+    </button>
   );
 }

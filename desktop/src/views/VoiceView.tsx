@@ -4,7 +4,15 @@ import { VoiceMeter, voiceMode } from "../components/VoiceMeter";
 import { Button, KeyValue, StatusText } from "../components/ui";
 import { useQuery } from "../hooks/useQuery";
 import { formatRelative } from "../lib/format";
+import { logoAction, type LogoAction } from "../lib/voiceLogo";
 import { api, useApp } from "../store/app";
+
+const LOGO_HINT: Record<LogoAction, string> = {
+  interrupt: "Antippen: Jarvis sofort stoppen",
+  stop_listening: "Antippen: Aufnahme beenden und senden",
+  start_listening: "Antippen: Zuhören starten",
+  none: "",
+};
 
 const STATE_TEXT: Record<string, string> = {
   idle: "Bereit",
@@ -43,6 +51,13 @@ export function VoiceView() {
     }
   }
 
+  const logo = logoAction({ online: daemonOnline, muted, state: voice.state, localListening: ptt });
+  const onLogo = () => {
+    if (logo === "interrupt") void command("interrupt");
+    else if (logo === "stop_listening") void command("ptt_stop");
+    else if (logo === "start_listening") void command("ptt_start");
+  };
+
   const startPtt = () => {
     if (pttRef.current || !daemonOnline || muted) return;
     pttRef.current = true;
@@ -59,7 +74,16 @@ export function VoiceView() {
   return (
     <div className="flex h-full">
       <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-8 px-8 py-8">
-        <VoiceMeter mode={mode} className="h-40 w-[min(40rem,100%)]" />
+        <button
+          type="button"
+          onClick={onLogo}
+          disabled={logo === "none"}
+          aria-label={`${label}. ${LOGO_HINT[logo]}`}
+          title={LOGO_HINT[logo]}
+          className="block w-[min(40rem,100%)] rounded-3xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink-dim enabled:cursor-pointer"
+        >
+          <VoiceMeter mode={mode} className="h-40 w-full" />
+        </button>
         <div className="flex flex-col items-center gap-2">
           <p className={`type-display text-[1.75rem] ${mode === "offline" ? "text-ink-faint" : mode === "muted" ? "text-ember" : "text-ink"}`} aria-live="polite">
             {label}

@@ -25,6 +25,10 @@ export interface IslandState {
   pressed: boolean;
   /** the current press turned into push-to-talk */
   recording: boolean;
+  /** the recording was started by pressing the logo (toggle) instead of holding the key */
+  toggled: boolean;
+  /** the voice daemon listens for Sir (after the wake word or in the follow-up window) */
+  daemonListening: boolean;
   /** the current press is a chord (Fn + another key) and is ignored */
   chord: boolean;
   /** the pill was open when the current press began */
@@ -50,6 +54,8 @@ export type IslandEvent =
   | { type: "key.up"; durationMs: number; held: boolean; chord?: boolean }
   | { type: "key.chord" }
   | { type: "escape" }
+  /** the animated logo was pressed: interrupts Jarvis, ends a recording, or starts one */
+  | { type: "logo" }
   | { type: "hover"; hovered: boolean }
   /** voice daemon state from `voice.status` */
   | { type: "voice"; state: string; muted?: boolean; detail?: string | null }
@@ -80,6 +86,8 @@ export const initialIsland: IslandState = {
   phase: "idle",
   pressed: false,
   recording: false,
+  toggled: false,
+  daemonListening: false,
   chord: false,
   openAtPress: false,
   hovered: false,
@@ -148,8 +156,32 @@ export function reduce(s: IslandState, ev: IslandEvent): Step {
       if (!s.online) return { state: fail(next, "Sprachdienst nicht verbunden"), effects };
       if (s.muted) return { state: fail(next, "Mikrofon ist stummgeschaltet"), effects };
       effects.push({ type: "ptt.start" }); // the daemon also stops any answer still playing
-      next = { ...next, phase: "listening", recording: true, transcript: null, error: null };
+      next = { ...next, phase: "listening", recording: true, toggled: false, transcript: null, error: null };
       return { state: bump(next), effects };
+    }
+
+    case "logo": {
+      if (!s.open) return { state: s, effects };
+      if (s.recording) {
+        // second press while Sir speaks: end the recording and process what was said
+        effects.push({ type: "ptt.stop" });
+        return { state: bump({ ...s, recording: false, toggled: false, phase: "processing" }), effects };
+      }
+      if (isBusy(s.phase)) {
+        // Jarvis thinks or speaks: stop at once, ready for the next thing Sir says
+        effects.push({ type: "interrupt" });
+        return { state: bump({ ...s, phase: "idle", daemonListening: false }), effects };
+      }
+      if (s.phase === "error") return { state: bump({ ...s, phase: "idle", error: null }), effects };
+      if (!s.online) return { state: fail(s, "Sprachdienst nicht verbunden"), effects };
+      if (s.muted) return { state: fail(s, "Mikrofon ist stummgeschaltet"), effects };
+      if (s.daemonListening) {
+        // the daemon records by pause detection: end it now
+        effects.push({ type: "ptt.stop" });
+        return { state: bump({ ...s, phase: "processing", daemonListening: false }), effects };
+      }
+      effects.push({ type: "ptt.start" });
+      return { state: bump({ ...s, phase: "listening", recording: true, toggled: true, transcript: null, error: null }), effects };
     }
 
     case "key.up": {
@@ -189,8 +221,12 @@ export function reduce(s: IslandState, ev: IslandEvent): Step {
     case "voice": {
       const muted = ev.muted ?? s.muted;
       if (ev.state === "error") return { state: fail({ ...s, muted }, ev.detail || "Sprachdienst meldet einen Fehler"), effects };
-      if (s.recording) return { state: { ...s, muted }, effects }; // the key decides while it is held
-      let phase: Phase = s.phase;
+      const daemonListening = ev.state === "listening";
+      if (s.recording && !(s.toggled && ["recording", "thinking", "speaking"].includes(ev.state))) {
+        return { state: { ...s, muted }, effects }; // the key (or the next logo press) decides while it is recording
+      }
+      const base = s.recording ? { ...s, recording: false, toggled: false } : s; // the daemon ended the recording itself
+      let phase: Phase = base.phase;
       switch (ev.state) {
         case "recording":
         case "thinking":
@@ -207,8 +243,8 @@ export function reduce(s: IslandState, ev: IslandEvent): Step {
         default:
           break;
       }
-      if (phase === s.phase && muted === s.muted) return { state: s, effects };
-      return { state: bump({ ...s, phase, muted }), effects };
+      if (base === s && phase === s.phase && muted === s.muted && daemonListening === s.daemonListening) return { state: s, effects };
+      return { state: bump({ ...base, phase, muted, daemonListening }), effects };
     }
 
     case "transcript":
