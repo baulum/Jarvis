@@ -1,0 +1,50 @@
+# Jarvis Commerce (core/src/jarvis/commerce/config.py) – Werte werden beim Laden streng geprüft.
+# Überschreiben per Umgebung: JARVIS_COMMERCE__<ABSCHNITT>__<SCHLÜSSEL>, z. B. JARVIS_COMMERCE__MODE=sandbox
+# (nicht JARVIS__COMMERCE__…: das würde auf jarvis.yaml angewendet und den Core-Start abbrechen).
+# Zugangsdaten stehen NICHT hier, sondern im Schlüsselbund (Namen unter credentials).
+
+# dry_run: nichts verlässt Jarvis | sandbox: nur Testumgebungen der Anbieter | live: echte Angebote/Bestellungen.
+# live wird abgelehnt, solange tax.status oder eines der limits nicht festgelegt ist.
+mode: dry_run
+
+# Globaler Not-Aus des Moduls. Alternativ: Datei <data_dir>/COMMERCE_STOP anlegen.
+emergency_stop: false
+
+currency: EUR
+min_contribution_eur: "5.00"      # Mindest-Deckungsbeitrag je Verkauf
+min_margin_pct: "25"              # Mindestmarge in % vom Verkaufspreis
+max_delivery_business_days: 5     # maximale Lieferzeit bis zum Käufer
+daily_listing_limit: 100          # neue Angebote pro Tag
+
+excluded_categories:
+  - Akkus
+  - Batterien
+  - Netzteile
+  - Kosmetik
+  - Lebensmittel
+  - Medizinprodukte
+  - Spielzeug
+  - sicherheitsrelevante Fahrzeugteile
+
+# Steuerstatus von PJE Systems – bewusst nicht vorbelegt (keine Steuerannahme im Code).
+# status: unset | kleinunternehmer | regelbesteuert; vat_rate_pct nur bei regelbesteuert (vom Steuerberater bestätigen).
+tax:
+  status: unset
+  vat_rate_pct: null
+  note: ""
+
+# Ausgaben- und Bestelllimits für Lieferantenbestellungen. null = nicht festgelegt (live gesperrt).
+limits:
+  max_order_value_eur: null       # eine Lieferantenbestellung inkl. Versand
+  max_daily_spend_eur: null       # alle Lieferantenbestellungen eines Tages
+  max_orders_per_day: null
+  max_open_supplier_orders: null  # bestellt, aber noch nicht versendet
+
+# Namen der Schlüsselbund-Einträge (Dienst "jarvis"); setzen mit: jarvisctl secret set <name>
+credentials:
+  cj_api_key: commerce-cj-api-key
+  cj_access_token: commerce-cj-access-token
+  cj_refresh_token: commerce-cj-refresh-token
+  ebay_client_id: commerce-ebay-client-id
+  ebay_client_secret: commerce-ebay-client-secret
+  ebay_refresh_token: commerce-ebay-refresh-token
