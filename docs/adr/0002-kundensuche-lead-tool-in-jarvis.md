@@ -68,7 +68,7 @@ Handy (Flutter, TLS-GW) ─┼─ /api/sales/* ── SalesService              
 | GET | `/outbox` | Zahl aus `status`, `available: false` |
 | GET | `/analytics` | berechnet aus `list_campaigns` + `status` |
 | GET | `/industries?q=` | `find_industry` |
-| GET, POST | `/leads/export` `format=xlsx\|csv\|pdf`, `campaign_id`, `status`, `lead_ids` | `list_leads` (alle Seiten) + `get_lead`, siehe „Export“ |
+| GET, POST | `/leads/export` `format=xlsx\|csv\|pdf`, `scope=lead\|campaign\|all\|selection`, `id`, `status`, `lead_ids` | `list_leads` (alle Seiten) + `get_lead`, siehe „Export“ |
 | POST | `/leads/{id}/redraft` `{note, request_id}` | Executor → `ext_pje_sales_ai_request_redraft` |
 | POST | `/campaigns` `{region, industry_key, …, request_id}` | Executor → `ext_pje_sales_ai_create_campaign` |
 
@@ -86,29 +86,65 @@ Fehlermeldungen werden vor der Ausgabe von Zugangsdaten in URLs bereinigt.
 * **Browser-/Remote-Client:** nutzt die Desktop-Oberfläche; der Sprung ins Lead-Tool erscheint nur, wenn `web_url`
   vom Client aus erreichbar ist (nicht `127.0.0.1` bei Remote).
 
-### Export (2026-12-11)
-Im Tab „Leads“ (Kopfleiste der Liste, Zeilenmenü, Lead-Akte) lassen sich Leads als Excel, CSV und PDF laden. Der Core
-(`jarvis.sales.export`, `SalesService.export_bundle`) baut die Datei aus denselben MCP-Antworten, ohne Abfrage im
-Lead-Tool zu kopieren und ohne Änderung am Lead-Tool:
-* **Vollständigkeit:** `list_leads` wird in Seiten à 200 bis „weitere = 0“ durchgeblättert (doppelte IDs, die sich
-  durch die Sortierung nach letzter Änderung verschieben, fallen weg; eine leere Seite beendet die Schleife). Ohne
-  Filter sind es alle Leads aller Kampagnen. Meldet das Lead-Tool mehr, als geliefert wurde, steht ein Hinweis in der
-  Datei.
-* **Auswahl:** `lead_ids` wird innerhalb des Filters angewendet (`list_leads` kennt keinen ID-Filter); unbekannte IDs
-  ergeben 404. Für Auswahlen, die nicht in eine URL passen, gibt es `POST`.
-* **Anreicherung:** bis 500 Leads je Export wird zusätzlich `get_lead` aufgerufen (6 parallel): Branche, Belege,
-  Score-Begründung, Verlauf, letzte Änderung. Darüber werden diese Felder ausgelassen und es steht ein Hinweis in der
-  Datei. Branche und Kampagnendatum kommen sonst aus `list_campaigns` (höchstens die 50 neuesten Kampagnen).
-* **Formate:** CSV wie der Export des Lead-Tools (Semikolon, UTF-8 mit BOM, CRLF, Formel-Schutz, Telefonnummern mit
-  „+“ bleiben lesbar). Excel mit `openpyxl` (Blätter „Leads“ und „Übersicht“, fixierte Kopfzeile, Autofilter, Links,
-  leere CRM-Spalten, Text nie als Formel). PDF mit `reportlab` (Vera-Schrift eingebettet, Umlaute ohne Systemschrift):
-  Liste im Querformat, ein einzelner Lead als Datenblatt im Hochformat.
-* **Nicht erfunden:** Das Lead-Tool speichert keinen Ansprechpartner und keinen Google-Maps-Link; die Spalte „Google
-  Maps“ ist eine Suche nach Name und Adresse. Ein Lead-Änderungsdatum liefert nur die Lead-Akte.
-* **Audit:** jeder Export schreibt `sales.export` (Format, Anzahl, Auswahl ja/nein, Bytes) ins Audit-Log. Das
-  Mobil-Gateway lässt den Export nicht durch (nur Desktop und Browser-Client).
-* **Desktop:** Speichern-Dialog mit Downloads als Startordner, danach Hinweis mit „Im Finder zeigen“ (nur in der
-  App, braucht die Berechtigung `opener:allow-reveal-item-in-dir`, also einen neu gebauten Desktop-Build).
+### Export (2026-12-11, Ausbau am selben Tag)
+Sir exportiert Leads selbst als **Excel (.xlsx, Standard), CSV oder PDF** – in der Desktop-App und in der Handy-App.
+Der Core (`jarvis.sales.export`, `jarvis.sales.pdf_brand`, `SalesService.export_bundle`) baut die Datei aus denselben
+MCP-Antworten, ohne Abfrage im Lead-Tool zu kopieren und ohne Änderung am Lead-Tool.
+
+**Endpunkt:** `GET /api/sales/leads/export?format=xlsx|csv|pdf&scope=…&id=…&status=…` (Auth wie alle
+`/api/sales`-Routen: nur Sirs Geräte, Rolle `owner`/`mobile_owner`). `POST` mit demselben Inhalt für lange Auswahlen.
+Antwort mit `Content-Type`, `Content-Disposition`, `X-Lead-Count`, `Cache-Control: no-store`. Der Pfad liegt bewusst
+unter `/api/sales` (nicht `/api/leads`), damit Auth, Gateway-Allowlist und Audit wie im übrigen Bereich greifen.
+
+| `scope` | Inhalt | Dateiname |
+|---|---|---|
+| `lead` + `id` | eine Lead-Akte, nur `get_lead` (kein Blättern) | `lead_<firma>_<datum>.<ext>` |
+| `campaign` + `id` | alle Leads der Kampagne, optional `status` | `leads_<kampagne>[_<status>]_<datum>.<ext>` |
+| `all` | alle Leads aller Kampagnen, optional `status` | `leads_alle[_<status>]_<datum>.<ext>` |
+| `selection` + `lead_ids` | angekreuzte Leads im Filter (Desktop) | `leads_auswahl_<datum>.<ext>` |
+
+Ohne `scope` (ältere Clients) ergibt sich der Umfang aus `lead_ids`/`campaign_id`. **Leerer Export** → 404
+„… nichts zu exportieren“ statt einer leeren Datei; die Apps zeigen „Nichts zu exportieren“.
+
+* **Vollständigkeit:** `list_leads` wird in Seiten à 200 bis „weitere = 0“ durchgeblättert (doppelte IDs fallen weg;
+  eine leere Seite beendet die Schleife). Meldet das Lead-Tool mehr, als geliefert wurde, steht ein Hinweis in der
+  Datei. Kampagnen außerhalb der 50 neuesten aus `list_campaigns` werden einzeln mit `get_campaign` nachgeladen.
+  Echter Lauf am 2026-12-11: 1243 von 1243 Leads, 86 PDF-Seiten, rund 25 s inklusive aller Lead-Akten.
+* **Anreicherung:** bis 2000 Leads je Export wird `get_lead` aufgerufen (8 parallel): Branche, Belege,
+  Score-Begründung, Verlauf, ausgewählter Entwurf, „Erstellt am“ (Verlaufseintrag ohne Vorstatus), „Letzte Aktivität“
+  (neuester Verlaufseintrag). Darüber fehlen diese Felder, und ein Hinweis steht in der Datei.
+* **Spalten (Excel/CSV):** Firma, Kampagne, Status, Score, Priorität, Ansprechpartner, E-Mail, Telefon, Website, Straße,
+  PLZ, Ort, Branche, Quelle, Erstellt am, Letzte Aktivität, Kampagne vom, Belege (Kurzfassung), Google Maps,
+  Lead-Akte (Link ins Lead-Tool), Fehler, Lead-ID sowie leere CRM-Spalten Nächster Schritt, Notiz, Kontaktiert am.
+  Sortierung: Kampagne, dann höchster Score, dann Name.
+* **Nicht erfunden:** Das Lead-Tool speichert keinen Ansprechpartner (Spalte bleibt leer, im PDF erscheint sie nur,
+  wenn Werte da sind) und keine Quelle je Lead („Quelle“ = Suchquellen der Kampagne). „Google Maps“ ist eine Suche nach
+  Name und Adresse. Notizen gibt es im Lead-Tool nicht; die CRM-Spalten sind für Sir.
+* **CSV:** wie der Export des Lead-Tools (Semikolon, UTF-8 mit BOM, CRLF, Formel-Schutz, „+49 …“ bleibt lesbar),
+  Datumswerte als `12.11.2026 10:00` (deutsches Excel liest sie als Datum).
+* **Excel** (`openpyxl`): Blätter „Leads“ und „Übersicht“; Kopfzeile fett in PJE-Tinte mit Akzentlinie, Autofilter,
+  Kopfzeile und Firmenspalte fixiert, Spaltenbreiten, echte Datumswerte (`DD.MM.YYYY [HH:MM]`), Links (Website,
+  E-Mail, Maps, Lead-Akte), Text nie als Formel, Blattreiter in Akzentfarbe.
+* **PDF** (`reportlab`) im PJE-Systems-Design: Kopfzeile mit der Vektor-Wortmarke von pje-systems.de, Dokumentart und
+  Exportzeit auf **jeder** Seite; Fußzeile „PJE Systems · …“ und „Seite X von Y“ auf jeder Seite. Schriften Archivo und
+  Geist Mono (OFL, eingebettet), Farben aus den CSS-Tokens der Website. Liste (Kampagne/Alle) im Querformat: Titel,
+  Filter, Anzahl und Verteilung nach Status, Tabelle (Firma, Kampagne – entfällt im Kampagnen-Export –, Status, Score,
+  E-Mail, Telefon, Ort, Website) mit wiederholtem Kopf und ohne geteilte Zeilen. Ein Lead: Lead-Akte im Hochformat
+  (Kennzahlen, Kontakt und Stammdaten, Bewertung im Detail, Entwurf, Belege, Verlauf). Herkunft der Assets:
+  `core/src/jarvis/sales/assets/README.md`; fehlt das Logo, steht „PJE Systems“ in Archivo an seiner Stelle.
+* **Audit:** jeder Export schreibt `sales.export` (Format, Umfang, Anzahl, Bytes).
+* **Desktop:** „Alle Leads exportieren“ oben in der Kundensuche (übernimmt den Statusfilter der Lead-Liste, ohne Filter
+  eine Wahl weiter), „Exportieren“ über der Lead-Liste (Filter oder Auswahl), Menü an jeder Lead-Zeile, in der
+  Lead-Akte, an jeder Kampagnenzeile und in der geöffneten Kampagne. Speichern-Dialog mit Downloads als Startordner,
+  danach Hinweis mit „Öffnen“ und „Im Finder zeigen“ (Berechtigungen `opener:allow-reveal-item-in-dir` und
+  `opener:allow-open-path` nur für .xlsx/.csv/.pdf unter `$HOME` → neuer Desktop-Build nötig).
+* **Handy:** Export-Symbol oben rechts (alle Leads, Statusfilter abschaltbar), „Exportieren“ über der Lead-Liste,
+  Symbol an jeder Lead- und Kampagnenzeile, „Exportieren“ in der Lead-Akte. Ein Sheet bietet Excel/CSV/PDF, lädt über
+  die gepinnte Gateway-Verbindung (zu Hause und remote gleich; Gateway-Allowlist: nur `GET /api/sales/leads/export`)
+  nach `cache/exports` und gibt die Datei per Android-FileProvider an „Teilen“ oder „Öffnen mit“. Exporte älter als
+  24 h werden beim nächsten Export gelöscht. Neue APK nötig (FileProvider im Manifest, Bridge-Methode `handFile`).
+* **Datenschutz:** Die Datei entsteht im Core und geht nur an das anfragende Gerät von Sir; kein Upload zu fremden
+  Diensten. Weitergabe (Mail, Drive) passiert nur, wenn Sir sie selbst im Teilen-Menü auslöst.
 
 ### Keine neuen Tabellen, keine Migrationen
 Weder in der Jarvis- noch in der Lead-Tool-Datenbank. Jarvis schreibt nur über die zwei vorhandenen MCP-Aktionen.

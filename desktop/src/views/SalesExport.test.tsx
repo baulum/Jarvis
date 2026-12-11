@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// Kundensuche: lead export (Excel, CSV, PDF) from the Leads tab – menu, selection, filter in the label, single lead,
-// save dialog, toast with "Im Finder zeigen", errors. The API and the file dialog are mocks; nothing is written.
+// Kundensuche: lead export (Excel, CSV, PDF) – global "Alle Leads exportieren", Leads tab (filter, selection, row),
+// lead file, campaigns (row and detail), save dialog, toast with "Öffnen" / "Im Finder zeigen", empty export, errors.
+// The API and the file dialog are mocks; nothing is written.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SalesCampaign, SalesLead, SalesLeadDetail, SalesStatus } from "../lib/sales";
@@ -33,7 +34,7 @@ const { api, native } = vi.hoisted(() => ({
       review: vi.fn(), outbox: vi.fn(), analytics: vi.fn(), industries: vi.fn(), redraft: vi.fn(), createCampaign: vi.fn(), exportLeads: vi.fn(),
     },
   },
-  native: { openExternal: vi.fn(), saveBytes: vi.fn(), revealPath: vi.fn(), canReveal: vi.fn() },
+  native: { openExternal: vi.fn(), saveBytes: vi.fn(), revealPath: vi.fn(), openPath: vi.fn(), canReveal: vi.fn() },
 }));
 vi.mock("../store/app", async () => {
   const { create } = await import("zustand");
@@ -42,8 +43,13 @@ vi.mock("../store/app", async () => {
 });
 vi.mock("../lib/native", () => native);
 
+import { ApiError } from "../lib/api";
 import { useApp } from "../store/app";
 import { SalesView } from "./SalesView";
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const now = new Date();
+const TODAY = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 
 const pushToast = () => useApp.getState().pushToast as ReturnType<typeof vi.fn>;
 
@@ -67,6 +73,7 @@ beforeEach(() => {
   api.sales.exportLeads.mockResolvedValue(file());
   native.saveBytes.mockResolvedValue("/Users/sir/Downloads/leads_2026-12-11.xlsx");
   native.canReveal.mockReturnValue(true);
+  native.openPath.mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -84,7 +91,7 @@ describe("Kundensuche export", () => {
 
     fireEvent.click(within(menu).getAllByRole("menuitem", { name: /Excel/ })[0]!);
     await waitFor(() => expect(native.saveBytes).toHaveBeenCalledTimes(1));
-    expect(api.sales.exportLeads).toHaveBeenCalledWith({ format: "xlsx" }); // no filter, no ids: really all of them
+    expect(api.sales.exportLeads).toHaveBeenCalledWith({ format: "xlsx", scope: "all" }); // no filter: really all of them
     const [name, bytes, filter, opts] = native.saveBytes.mock.calls[0]!;
     expect(name).toBe("leads_2026-12-11.xlsx");
     expect(bytes).toBeInstanceOf(Uint8Array);
@@ -93,7 +100,10 @@ describe("Kundensuche export", () => {
     await waitFor(() => expect(pushToast()).toHaveBeenCalled());
     const toast = pushToast().mock.calls[0]![0];
     expect(toast).toMatchObject({ tone: "ok", title: "Export gespeichert", body: "3 Leads · leads_2026-12-11.xlsx" });
-    toast.run.onClick();
+    expect(toast.runs.map((r: { label: string }) => r.label)).toEqual(["Öffnen", "Im Finder zeigen"]);
+    toast.runs[0].onClick();
+    expect(native.openPath).toHaveBeenCalledWith("/Users/sir/Downloads/leads_2026-12-11.xlsx");
+    toast.runs[1].onClick();
     expect(native.revealPath).toHaveBeenCalledWith("/Users/sir/Downloads/leads_2026-12-11.xlsx");
   });
 
@@ -107,7 +117,7 @@ describe("Kundensuche export", () => {
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByText("Alle 12 Leads (Filter: Kampagne Elektriker München · Status Gefunden)")).toBeTruthy();
     fireEvent.click(within(menu).getAllByRole("menuitem", { name: /CSV/ })[0]!);
-    await waitFor(() => expect(api.sales.exportLeads).toHaveBeenCalledWith({ format: "csv", campaign_id: "c1", status: "DISCOVERED" }));
+    await waitFor(() => expect(api.sales.exportLeads).toHaveBeenCalledWith({ format: "csv", scope: "campaign", id: "c1", status: "DISCOVERED" }));
   });
 
   it("selection: checkboxes, select all, and 'Auswahl exportieren (n)' sends only those ids", async () => {
@@ -121,7 +131,7 @@ describe("Kundensuche export", () => {
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByText("Auswahl exportieren (2)")).toBeTruthy();
     fireEvent.click(within(menu).getAllByRole("menuitem", { name: /PDF/ })[1]!);
-    await waitFor(() => expect(api.sales.exportLeads).toHaveBeenCalledWith({ format: "pdf", lead_ids: ["l1", "l3"] }));
+    await waitFor(() => expect(api.sales.exportLeads).toHaveBeenCalledWith({ format: "pdf", scope: "selection", lead_ids: ["l1", "l3"] }));
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Alle auswählen" }));
     expect(screen.getByText(/3 ausgewählt/)).toBeTruthy();
@@ -129,16 +139,16 @@ describe("Kundensuche export", () => {
     expect(screen.queryByText(/ausgewählt/)).toBeNull();
   });
 
-  it("a single lead from its row menu: only its id, its campaign, named after the company", async () => {
+  it("a single lead from its row menu: scope lead with its id, named after the company", async () => {
     api.sales.exportLeads.mockResolvedValue(file(null, 1)); // header not readable: the app names the file itself
     native.saveBytes.mockResolvedValue("/tmp/lead_licht-strom-maier.pdf");
     await openLeads();
     fireEvent.click(screen.getByRole("button", { name: "Licht & Strom Maier exportieren" }));
     const menu = await screen.findByRole("menu");
     fireEvent.click(within(menu).getByRole("menuitem", { name: /PDF/ }));
-    await waitFor(() => expect(api.sales.exportLeads).toHaveBeenCalledWith({ format: "pdf", campaign_id: "c1", lead_ids: ["l2"] }));
+    await waitFor(() => expect(api.sales.exportLeads).toHaveBeenCalledWith({ format: "pdf", scope: "lead", id: "l2" }));
     await waitFor(() => expect(native.saveBytes).toHaveBeenCalled());
-    expect(native.saveBytes.mock.calls[0]![0]).toBe("lead_licht-strom-maier.pdf");
+    expect(native.saveBytes.mock.calls[0]![0]).toBe(`lead_licht-strom-maier_${TODAY}.pdf`);
     await waitFor(() => expect(pushToast().mock.calls[0]![0].body).toBe("1 Lead · lead_licht-strom-maier.pdf"));
   });
 
@@ -149,7 +159,7 @@ describe("Kundensuche export", () => {
     fireEvent.click(within(file_).getByRole("button", { name: "Lead exportieren" }));
     const menu = await screen.findByRole("menu", { name: "Lead exportieren" });
     fireEvent.click(within(menu).getByRole("menuitem", { name: /CSV/ }));
-    await waitFor(() => expect(api.sales.exportLeads).toHaveBeenCalledWith({ format: "csv", lead_ids: ["l1"] }));
+    await waitFor(() => expect(api.sales.exportLeads).toHaveBeenCalledWith({ format: "csv", scope: "lead", id: "l1" }));
   });
 
   it("an error toast replaces the success message and nothing is saved", async () => {
@@ -176,7 +186,7 @@ describe("Kundensuche export", () => {
     fireEvent.click(screen.getByRole("button", { name: "Leads exportieren" }));
     fireEvent.click(within(await screen.findByRole("menu")).getAllByRole("menuitem", { name: /Excel/ })[0]!);
     await waitFor(() => expect(pushToast()).toHaveBeenCalledTimes(1));
-    expect(pushToast().mock.calls[0]![0].run).toBeUndefined();
+    expect(pushToast().mock.calls[0]![0].runs).toBeUndefined();
   });
 
   it("the menu closes with Escape and shows no export button for an empty list", async () => {
@@ -191,5 +201,70 @@ describe("Kundensuche export", () => {
     fireEvent.click(await screen.findByRole("tab", { name: /Leads/ }));
     await screen.findByText("Keine Leads für diesen Filter.");
     expect(screen.queryByRole("button", { name: "Leads exportieren" })).toBeNull();
+  });
+
+  it("'Alle Leads exportieren' at the top exports every campaign and names an active status filter", async () => {
+    await openLeads();
+    fireEvent.click(screen.getByRole("button", { name: "Alle Leads exportieren" }));
+    let menu = await screen.findByRole("menu", { name: "Alle Leads exportieren" });
+    expect(within(menu).getByText("Alle Leads aller Kampagnen")).toBeTruthy();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /PDF/ }));
+    await waitFor(() => expect(api.sales.exportLeads).toHaveBeenCalledWith({ format: "pdf", scope: "all" }));
+    await waitFor(() => expect(pushToast()).toHaveBeenCalledTimes(1));
+
+    await screen.findByRole("option", { name: "Gefunden" });
+    fireEvent.change(screen.getByLabelText("Nach Status filtern"), { target: { value: "DISCOVERED" } });
+    fireEvent.click(screen.getByRole("button", { name: "Alle Leads exportieren" }));
+    menu = await screen.findByRole("menu", { name: "Alle Leads exportieren" });
+    expect(within(menu).getByText("Alle Leads mit Status „Gefunden“")).toBeTruthy();
+    expect(within(menu).getByText("Alle Leads ohne Statusfilter")).toBeTruthy();
+    fireEvent.click(within(menu).getAllByRole("menuitem", { name: /Excel/ })[0]!);
+    await waitFor(() => expect(api.sales.exportLeads).toHaveBeenLastCalledWith({ format: "xlsx", scope: "all", status: "DISCOVERED" }));
+    await waitFor(() => expect(pushToast()).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: "Alle Leads exportieren" }));
+    menu = await screen.findByRole("menu", { name: "Alle Leads exportieren" });
+    fireEvent.click(within(menu).getAllByRole("menuitem", { name: /CSV/ })[1]!);
+    await waitFor(() => expect(api.sales.exportLeads).toHaveBeenLastCalledWith({ format: "csv", scope: "all" }));
+  });
+
+  it("each campaign exports all its leads – from the row and from the opened campaign", async () => {
+    api.sales.campaign.mockResolvedValue({ ...campaign, channel: "email", top_n: 10, budget_usd: null, cost_usd: 0, source_runs: [] });
+    render(<SalesView />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Kampagnen/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Leads der Kampagne Elektriker München exportieren" }));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByText("Alle 3 Leads der Kampagne „Elektriker München“")).toBeTruthy();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /^Excel/ }));
+    await waitFor(() => expect(api.sales.exportLeads).toHaveBeenCalledWith({ format: "xlsx", scope: "campaign", id: "c1" }));
+    await waitFor(() => expect(pushToast()).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByText("Elektriker München"));
+    const buttons = await screen.findAllByRole("button", { name: "Leads der Kampagne Elektriker München exportieren" });
+    expect(buttons).toHaveLength(2); // row and detail
+    fireEvent.click(buttons[1]!);
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: /CSV/ }));
+    await waitFor(() => expect(api.sales.exportLeads).toHaveBeenLastCalledWith({ format: "csv", scope: "campaign", id: "c1" }));
+  });
+
+  it("an empty export is reported as such, not as an error, and nothing is saved", async () => {
+    api.sales.exportLeads.mockRejectedValue(new ApiError(404, "/sales/leads/export", "Keine Leads in der Kundensuche – es gibt nichts zu exportieren."));
+    await openLeads();
+    fireEvent.click(screen.getByRole("button", { name: "Alle Leads exportieren" }));
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: /^Excel/ }));
+    await waitFor(() =>
+      expect(pushToast()).toHaveBeenCalledWith({ tone: "info", title: "Nichts zu exportieren", body: "Keine Leads in der Kundensuche – es gibt nichts zu exportieren." }),
+    );
+    expect(native.saveBytes).not.toHaveBeenCalled();
+  });
+
+  it("'Öffnen' that the system refuses leaves a hint instead of failing silently", async () => {
+    native.openPath.mockResolvedValue(false);
+    await openLeads();
+    fireEvent.click(screen.getByRole("button", { name: "Leads exportieren" }));
+    fireEvent.click(within(await screen.findByRole("menu")).getAllByRole("menuitem", { name: /Excel/ })[0]!);
+    await waitFor(() => expect(pushToast()).toHaveBeenCalledTimes(1));
+    pushToast().mock.calls[0]![0].runs[0].onClick();
+    await waitFor(() => expect(pushToast()).toHaveBeenCalledTimes(2));
+    expect(pushToast().mock.calls[1]![0]).toMatchObject({ tone: "warn", title: "Datei nicht geöffnet" });
   });
 });

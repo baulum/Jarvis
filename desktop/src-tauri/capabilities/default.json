@@ -13,6 +13,14 @@
     "dialog:allow-open",
     "fs:allow-write-file",
     "opener:allow-reveal-item-in-dir",
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [
+        { "path": "$HOME/**/*.xlsx" },
+        { "path": "$HOME/**/*.csv" },
+        { "path": "$HOME/**/*.pdf" }
+      ]
+    },
     "autostart:allow-enable",
     "autostart:allow-disable",
     "autostart:allow-is-enabled",

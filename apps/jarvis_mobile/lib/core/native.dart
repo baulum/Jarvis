@@ -90,6 +90,11 @@ class NativeBridge {
   /// Opens a web/mail link from a chat answer in the system's default app; false if that is not possible.
   Future<bool> openUrl(String url) async => await _ch.invokeMethod<bool>('openUrl', {'url': url}) ?? false;
 
+  /// A downloaded export (cache/exports) to other apps: [mode] 'share' = share sheet, 'open' = "Öffnen mit".
+  /// False when Android refuses (file outside cache/exports, no app for the type).
+  Future<bool> handFile(String path, String mime, {String mode = 'share'}) async =>
+      await _ch.invokeMethod<bool>('handFile', {'path': path, 'mime': mime, 'mode': mode}) ?? false;
+
   /// App updates from the core (Kotlin `update/AppUpdater`); changes also arrive as event `app_update`.
   Future<Map<String, dynamic>> updateStatus() async =>
       jsonDecode(await _ch.invokeMethod<String>('updateStatus') ?? '{}') as Map<String, dynamic>;

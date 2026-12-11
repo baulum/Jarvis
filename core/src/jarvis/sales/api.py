@@ -102,51 +102,79 @@ async def leads(
 
 # ------------------------------------------------------------------ export (declared before /leads/{lid})
 ExportFormat = Literal["xlsx", "csv", "pdf"]
+ExportScope = Literal["lead", "campaign", "all", "selection"]
 STATUS_RE = r"^[A-Z_]{3,40}$"
 MAX_EXPORT_IDS = 5000
 
 
 class ExportBody(BaseModel):
     format: ExportFormat
+    scope: ExportScope | None = None
+    id: str | None = Field(default=None, pattern=UUID_RE)  # the lead (scope=lead) or campaign (scope=campaign)
     campaign_id: str | None = Field(default=None, pattern=UUID_RE)
     status: str | None = Field(default=None, pattern=STATUS_RE)
     lead_ids: list[str] = Field(default_factory=list, max_length=MAX_EXPORT_IDS)
 
 
+def _scope_of(body: ExportBody) -> tuple[str, str | None]:
+    """The scope and its target id. Without ``scope`` (older clients) it follows from the other fields."""
+    if body.scope is not None:
+        if body.scope == "campaign":
+            return "campaign", body.id or body.campaign_id
+        return body.scope, body.id
+    if body.lead_ids:
+        return "selection", None
+    if body.campaign_id:
+        return "campaign", body.campaign_id
+    return "all", None
+
+
 async def _export(st: AppState, p: Principal, body: ExportBody) -> Response:
     ids = [_uuid(i) for i in body.lead_ids]
+    scope, target = _scope_of(body)
     svc = _svc(st)
     try:
-        leads, meta = await svc.export_bundle(campaign_id=body.campaign_id, status=body.status, lead_ids=ids)
+        leads, meta = await svc.export_bundle(
+            scope=scope, target_id=target, status=body.status, lead_ids=ids, campaign_id=body.campaign_id
+        )
         data = await asyncio.to_thread(export.build, body.format, leads, meta)
     except SalesError as e:
         raise _http(e) from e
     except ImportError as e:  # reportlab / openpyxl missing in this Core's environment
         raise HTTPException(503, "Die Bibliothek für diesen Export fehlt im Core (uv sync im Ordner core).") from e
-    name = export.filename(leads, body.format, meta.exported_at)
+    name = export.filename(leads, body.format, meta)
     await audit(
         p.label,
         "sales.export",
-        details={"format": body.format, "leads": len(leads), "selection": bool(ids), "bytes": len(data)},
+        details={"format": body.format, "scope": scope, "leads": len(leads), "bytes": len(data)},
     )
     return Response(
         data,
         media_type=export.FORMATS[body.format][0],
-        headers={"Content-Disposition": export.content_disposition(name), "X-Lead-Count": str(len(leads))},
+        headers={
+            "Content-Disposition": export.content_disposition(name),
+            "X-Lead-Count": str(len(leads)),
+            "Cache-Control": "no-store",  # lead data never sits in a cache
+        },
     )
 
 
 @router.get("/leads/export")
 async def export_leads_get(
     fmt: Annotated[ExportFormat, Query(alias="format")],
+    scope: Annotated[ExportScope | None, Query()] = None,
+    target: Annotated[str | None, Query(alias="id", pattern=UUID_RE)] = None,
     campaign_id: Annotated[str | None, Query(pattern=UUID_RE)] = None,
     status: Annotated[str | None, Query(pattern=STATUS_RE)] = None,
     lead_ids: Annotated[list[str] | None, Query(max_length=MAX_EXPORT_IDS)] = None,
     st: AppState = StateDep,
     p: Principal = Sir,
 ) -> Response:
-    """Download of all leads of the filter, or of ``lead_ids`` (repeat the parameter): Excel, CSV or PDF."""
-    body = ExportBody(format=fmt, campaign_id=campaign_id, status=status, lead_ids=lead_ids or [])
+    """Leads as Excel, CSV or PDF: ``scope=lead&id=<lead>``, ``scope=campaign&id=<campaign>``, ``scope=all``
+    (``status`` narrows campaign/all), or ``lead_ids`` (repeat the parameter) for a selection."""
+    body = ExportBody(
+        format=fmt, scope=scope, id=target, campaign_id=campaign_id, status=status, lead_ids=lead_ids or []
+    )
     return await _export(st, p, body)
 
 

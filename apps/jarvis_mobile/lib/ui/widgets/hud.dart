@@ -210,7 +210,7 @@ class Rail<T> extends StatelessWidget {
 }
 
 // ------------------------------------------------------------------ custom glyphs
-enum GlyphKind { memory, activity, settings, back, chat, social }
+enum GlyphKind { memory, activity, settings, back, chat, social, export }
 
 class Glyph extends StatelessWidget {
   const Glyph(this.kind, {super.key, this.size = 22, this.color = J.text, this.badge = false});
@@ -288,6 +288,20 @@ class _GlyphPainter extends CustomPainter {
         c.drawPath(path, p);
         c.drawLine(Offset(w * .36, w * .42), Offset(w * .64, w * .42), p);
         c.drawLine(Offset(w * .36, w * .58), Offset(w * .56, w * .58), p);
+      case GlyphKind.export: // arrow down into an open tray (file leaves Jarvis for Excel, Drive, mail)
+        p.strokeJoin = StrokeJoin.round;
+        final tray = Path()
+          ..moveTo(w * .2, w * .6)
+          ..lineTo(w * .2, w * .8)
+          ..lineTo(w * .8, w * .8)
+          ..lineTo(w * .8, w * .6);
+        c.drawPath(tray, p);
+        c.drawLine(Offset(w * .5, w * .18), Offset(w * .5, w * .62), p);
+        final head = Path()
+          ..moveTo(w * .34, w * .47)
+          ..lineTo(w * .5, w * .63)
+          ..lineTo(w * .66, w * .47);
+        c.drawPath(head, p);
     }
     if (badge) c.drawCircle(Offset(w * .92, w * .1), w * .12, Paint()..color = J.amber);
   }

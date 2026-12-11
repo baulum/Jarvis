@@ -41,17 +41,24 @@ export function Toasts() {
                   {t.action.label}
                 </button>
               )}
-              {t.run && (
-                <button
-                  type="button"
-                  className="mt-2 h-7 rounded-full bg-arc px-3 text-[0.8125rem] font-medium text-void transition-transform hover:bg-white active:scale-[0.97]"
-                  onClick={() => {
-                    t.run!.onClick();
-                    dismiss(t.id);
-                  }}
-                >
-                  {t.run.label}
-                </button>
+              {t.runs && t.runs.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {t.runs.map((r, i) => (
+                    <button
+                      key={r.label}
+                      type="button"
+                      className={`h-7 rounded-full px-3 text-[0.8125rem] font-medium transition-[background-color,transform] active:scale-[0.97] ${
+                        i === 0 ? "bg-arc text-void hover:bg-white" : "bg-plate-hi text-ink hover:bg-seam-hi"
+                      }`}
+                      onClick={() => {
+                        r.onClick();
+                        dismiss(t.id);
+                      }}
+                    >
+                      {r.label}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
             <button type="button" aria-label="Meldung schließen" onClick={() => dismiss(t.id)} className="-mt-1 -mr-1 rounded-lg p-1.5 text-ink-faint hover:bg-plate-hi hover:text-ink">

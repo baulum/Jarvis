@@ -185,16 +185,24 @@ export interface CampaignInput {
 export type ExportFormat = "xlsx" | "csv" | "pdf";
 
 export const EXPORT_FORMATS: { id: ExportFormat; label: string; hint: string; mime: string; name: string }[] = [
-  { id: "xlsx", label: "Excel", hint: ".xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name: "Excel-Tabelle" },
+  { id: "xlsx", label: "Excel", hint: ".xlsx · Standard, als einfaches CRM", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name: "Excel-Tabelle" },
   { id: "csv", label: "CSV", hint: ".csv, für deutsches Excel", mime: "text/csv", name: "CSV-Datei" },
-  { id: "pdf", label: "PDF", hint: ".pdf", mime: "application/pdf", name: "PDF-Dokument" },
+  { id: "pdf", label: "PDF", hint: ".pdf · Übersicht im PJE-Design", mime: "application/pdf", name: "PDF-Dokument" },
 ];
+
+/** lead = one lead file, campaign = every lead of one campaign, all = every lead of every campaign,
+ *  selection = the ticked leads (lead_ids) within the filter. */
+export type ExportScope = "lead" | "campaign" | "all" | "selection";
 
 export interface SalesExportRequest {
   format: ExportFormat;
+  scope?: ExportScope;
+  /** the lead (scope lead) or the campaign (scope campaign) */
+  id?: string;
   campaign_id?: string;
+  /** narrows campaign/all/selection to one status */
   status?: string;
-  /** empty or missing = every lead of the filter */
+  /** scope selection: the chosen leads */
   lead_ids?: string[];
 }
 
@@ -239,12 +247,31 @@ export function fileSlug(text: string, fallback = "lead"): string {
   return t || fallback;
 }
 
-/** Name used when the Core's header is not readable: `leads_2026-12-11.xlsx`, one lead: `lead_<firma>.pdf`. */
-export function fallbackExportName(format: ExportFormat, opts: { leadName?: string | null; single?: boolean; now?: Date }): string {
-  if (opts.single) return `lead_${fileSlug(opts.leadName ?? "")}.${format}`;
+/** Name used when the Core's header is not readable – same pattern as the Core: `lead_<firma>_<datum>.pdf`,
+ *  `leads_<kampagne>_<datum>.xlsx`, `leads_alle_<datum>.csv`, `leads_auswahl_<datum>.xlsx`. */
+export function fallbackExportName(
+  format: ExportFormat,
+  opts: { scope?: ExportScope; leadName?: string | null; campaignName?: string | null; statusName?: string | null; now?: Date },
+): string {
   const d = opts.now ?? new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `leads_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.${format}`;
+  const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const status = opts.statusName ? `_${fileSlug(opts.statusName)}` : "";
+  switch (opts.scope) {
+    case "lead":
+      return `lead_${fileSlug(opts.leadName ?? "")}_${day}.${format}`;
+    case "campaign":
+      return `leads_${fileSlug(opts.campaignName ?? "", "kampagne")}${status}_${day}.${format}`;
+    case "selection":
+      return `leads_auswahl_${day}.${format}`;
+    default:
+      return `leads_alle${status}_${day}.${format}`;
+  }
+}
+
+/** The text of an empty export: the Core answers 404 "… nichts zu exportieren" instead of sending an empty file. */
+export function isEmptyExport(status: number | undefined, message: string): boolean {
+  return status === 404 && /nichts zu exportieren/i.test(message);
 }
 
 /** What "Alle exportieren" covers, as one line: "Alle 166 Leads (Filter: Kampagne Elektriker · Status Gefunden)". */

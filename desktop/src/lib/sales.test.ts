@@ -4,6 +4,7 @@ import {
   campaignTone,
   exportScopeLabel,
   fallbackExportName,
+  isEmptyExport,
   fileSlug,
   filenameFromDisposition,
   formatScore,
@@ -81,8 +82,18 @@ describe("export helpers", () => {
   it("builds file names like the Core does", () => {
     expect(fileSlug("Müller & Söhne GmbH")).toBe("mueller-soehne-gmbh");
     expect(fileSlug("  ")).toBe("lead");
-    expect(fallbackExportName("xlsx", { now: new Date(2026, 11, 11) })).toBe("leads_2026-12-11.xlsx");
-    expect(fallbackExportName("pdf", { single: true, leadName: "Strauß Elektro" })).toBe("lead_strauss-elektro.pdf");
+    const now = new Date(2026, 11, 11);
+    expect(fallbackExportName("xlsx", { now })).toBe("leads_alle_2026-12-11.xlsx");
+    expect(fallbackExportName("xlsx", { scope: "all", statusName: "Wartet auf Freigabe", now })).toBe("leads_alle_wartet-auf-freigabe_2026-12-11.xlsx");
+    expect(fallbackExportName("pdf", { scope: "lead", leadName: "Strauß Elektro", now })).toBe("lead_strauss-elektro_2026-12-11.pdf");
+    expect(fallbackExportName("csv", { scope: "campaign", campaignName: "Elektriker München", now })).toBe("leads_elektriker-muenchen_2026-12-11.csv");
+    expect(fallbackExportName("xlsx", { scope: "selection", now })).toBe("leads_auswahl_2026-12-11.xlsx");
+  });
+
+  it("recognises an empty export (the Core sends no empty file)", () => {
+    expect(isEmptyExport(404, "Keine Leads in der Kundensuche – es gibt nichts zu exportieren.")).toBe(true);
+    expect(isEmptyExport(404, "Lead nicht gefunden.")).toBe(false);
+    expect(isEmptyExport(502, "nichts zu exportieren")).toBe(false);
   });
 
   it("names what 'all' covers, including the filter", () => {

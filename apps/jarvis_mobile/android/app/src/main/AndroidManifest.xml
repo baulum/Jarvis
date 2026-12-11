@@ -204,6 +204,17 @@
             android:name="androidx.car.app.minCarApiLevel"
             android:value="1" />
 
+        <!-- Kundensuche lead export: Excel/CSV/PDF from cache/exports to the share sheet / "Öffnen mit" (bridge/FileShare) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.exports"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/export_paths" />
+        </provider>
+
         <!-- Firebase is initialised at runtime with Sir's project (no google-services.json in the APK) -->
         <provider
             android:name="com.google.firebase.provider.FirebaseInitProvider"

@@ -120,6 +120,10 @@ class NativeBridge(private val context: Context, messenger: BinaryMessenger) : M
             }
             "openAssist" -> { Assist.launch(context, "app"); result.success(true) }
             "openUrl" -> result.success(openUrl(call.argument<String>("url").orEmpty()))
+            // Kundensuche export: a downloaded file in cache/exports → share sheet ("share") or "Öffnen mit" ("open")
+            "handFile" -> result.success(
+                FileShare.hand(context, call.argument<String>("path").orEmpty(), call.argument<String>("mime").orEmpty(), call.argument<String>("mode") ?: "share")
+            )
             // app updates from the core (update/AppUpdater); status JSON, also pushed as event "app_update"
             "updateStatus" -> result.success(AppUpdater.status(context).toString())
             "updateCheck" -> async {

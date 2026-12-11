@@ -132,6 +132,19 @@ export async function revealPath(path: string): Promise<boolean> {
   }
 }
 
+/** Opens a saved file with its default app (Excel, Numbers, Vorschau …). False outside the desktop app or when the
+ *  system refuses (the capability only allows exported tables and PDFs in the user's folders). */
+export async function openPath(path: string): Promise<boolean> {
+  if (!inTauri()) return false;
+  try {
+    const { openPath: open } = await import("@tauri-apps/plugin-opener");
+    await open(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Whether saved files can be shown in the file manager (desktop app only). */
 export function canReveal(): boolean {
   return inTauri();

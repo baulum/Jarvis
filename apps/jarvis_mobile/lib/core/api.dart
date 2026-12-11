@@ -156,6 +156,35 @@ class Api {
     return target;
   }
 
+  /// A file the Core builds on request (GET, e.g. the Kundensuche lead export): the bytes plus the response headers
+  /// (lower-case keys). Same pinned connection as everything else, so it works at home and over the remote gateway.
+  /// Errors carry the Core's `detail` text.
+  Future<({Uint8List bytes, Map<String, String> headers})> download(String path, {Duration timeout = const Duration(minutes: 5)}) async {
+    if (_client == null) await init();
+    try {
+      final token = await native.accessToken();
+      final res = await _client!.get(await _uri(path), headers: {'Authorization': 'Bearer $token'}).timeout(timeout);
+      if (res.statusCode >= 400) {
+        String msg = 'Fehler ${res.statusCode}';
+        try {
+          msg = (jsonDecode(utf8.decode(res.bodyBytes)) as Map)['detail']?.toString() ?? msg;
+        } catch (_) {}
+        throw ApiError(res.statusCode, msg);
+      }
+      return (bytes: res.bodyBytes, headers: res.headers);
+    } on ApiError {
+      rethrow;
+    } on TimeoutException {
+      throw ApiError(0, 'Zeitüberschreitung – der Export dauert zu lange oder Jarvis antwortet nicht');
+    } on Exception catch (e) {
+      if (e is SocketException || e is HandshakeException || e is http.ClientException) {
+        base = null; // network changed → probe the advertised addresses again on the next request
+        throw ApiError(0, 'Jarvis ist nicht erreichbar');
+      }
+      rethrow;
+    }
+  }
+
   /// Uploads one chat attachment (POST /api/attachments, raw body). The core checks size, type and file signature.
   Future<Map<String, dynamic>> uploadAttachment(String name, List<int> bytes) async {
     if (_client == null) await init();

@@ -93,6 +93,8 @@ MOBILE_ROUTES: list[tuple[frozenset[str], re.Pattern[str]]] = [
         re.compile(r"^/api/sales/(status|statuses|campaigns|leads|review|outbox|analytics|industries)$"),
     ),
     (frozenset({"GET"}), re.compile(r"^/api/sales/(campaigns|leads)/[0-9a-f-]{36}$")),
+    # lead export (Excel/CSV/PDF) straight to Sir's phone; the route itself is owner-only like the rest
+    (frozenset({"GET"}), re.compile(r"^/api/sales/leads/export$")),
     (frozenset({"POST"}), re.compile(r"^/api/sales/campaigns$")),
     (frozenset({"POST"}), re.compile(r"^/api/sales/leads/[0-9a-f-]{36}/redraft$")),
     (frozenset({"GET"}), re.compile(r"^/ws$")),

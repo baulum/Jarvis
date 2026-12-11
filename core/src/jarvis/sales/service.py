@@ -36,8 +36,9 @@ CALL_TIMEOUT_S = 30.0
 ACTIONS = {"redraft": "request_redraft", "create_campaign": "create_campaign"}
 EXPORT_PAGE = 200  # the Lead-Tool's maximum per list_leads call
 EXPORT_MAX_PAGES = 500  # 100,000 leads: a stop against a Lead-Tool that never reports "no more"
-EXPORT_DETAIL_MAX = 500  # lead files (get_lead) are fetched for exports up to this size
-EXPORT_DETAIL_PARALLEL = 6
+EXPORT_DETAIL_MAX = 2000  # lead files (get_lead: dates, evidence, history) are fetched for exports up to this size
+EXPORT_DETAIL_PARALLEL = 8
+EXPORT_CAMPAIGN_LOOKUPS = 50  # campaigns outside list_campaigns' newest 50, fetched one by one
 READ_TOOLS = ("status", "list_campaigns", "get_campaign", "list_leads", "get_lead", "review_queue", "find_industry")
 
 
@@ -202,61 +203,136 @@ class SalesService:
                 break
         return rows, reported
 
-    async def export_bundle(
-        self, *, campaign_id: str | None, status: str | None, lead_ids: list[str]
-    ) -> tuple[list[export.ExportLead], export.ExportMeta]:
-        """Leads for an export: all of the filter, or only ``lead_ids`` within it – completed with the campaigns'
-        industry and, up to ``EXPORT_DETAIL_MAX`` leads, the lead file (evidence, history, score reasons)."""
+    async def _campaigns_by_id(self, wanted: set[str]) -> dict[str, dict[str, Any]]:
+        """The campaigns of an export: the list (newest 50) plus any campaign of ``wanted`` that is not in it."""
         try:
-            campaigns = {c["id"]: c for c in await self.campaigns() if c.get("id")}
+            out = {c["id"]: c for c in await self.campaigns() if c.get("id")}
         except SalesError:
-            campaigns = {}  # the list is only a nicety (industry, campaign date); the leads carry their campaign name
-        rows, reported = await self.all_lead_rows(campaign_id=campaign_id, status=status)
-        wanted = set(lead_ids)
-        if wanted:
+            out = {}  # campaign data is a nicety (industry, date, sources); leads carry their campaign name
+        missing = [cid for cid in wanted if cid and cid not in out][:EXPORT_CAMPAIGN_LOOKUPS]
+        for cid, got in zip(missing, await asyncio.gather(*(self._campaign_or_none(c) for c in missing)), strict=True):
+            if got is not None:
+                out[cid] = got
+        return out
+
+    async def _campaign_or_none(self, campaign_id: str) -> dict[str, Any] | None:
+        try:
+            return await self.campaign(campaign_id)
+        except SalesError:
+            return None
+
+    async def _enrich(self, leads: list[export.ExportLead]) -> list[str]:
+        """Adds the lead files (evidence, history, dates, score reasons); returns notes for the reader."""
+        if len(leads) > EXPORT_DETAIL_MAX:
+            return [f"Belege, Verlauf und Datumsangaben nur bis {EXPORT_DETAIL_MAX} Leads je Export; hier ausgelassen."]
+        gate = asyncio.Semaphore(EXPORT_DETAIL_PARALLEL)
+
+        async def one(lead: export.ExportLead) -> bool:
+            async with gate:
+                try:
+                    export.apply_detail(lead, await self.read("get_lead", {"leadId": lead.id}))
+                except SalesError as e:
+                    logger.info("export: lead file of one lead missing (%s)", e.status)
+                    return False
+                return True
+
+        done = await asyncio.gather(*(one(x) for x in leads))
+        missing = done.count(False)
+        return [f"Zu {missing} Leads fehlen Belege und Verlauf (Lead-Akte nicht ladbar)."] if missing else []
+
+    async def export_bundle(
+        self,
+        *,
+        scope: str,
+        target_id: str | None = None,
+        status: str | None = None,
+        lead_ids: list[str] | None = None,
+        campaign_id: str | None = None,
+    ) -> tuple[list[export.ExportLead], export.ExportMeta]:
+        """Leads for an export, complete: ``lead`` = one lead file; ``campaign`` = every lead of the campaign
+        ``target_id``; ``all`` = every lead of every campaign; ``selection`` = ``lead_ids`` within the filter.
+        ``status`` narrows campaign/all/selection. List exports page through every ``list_leads`` page and add the
+        lead files up to ``EXPORT_DETAIL_MAX`` leads. Nothing to export is an error (404), never an empty file."""
+        if scope not in export.SCOPES:
+            raise SalesError(422, f"Unbekannter Umfang: {scope}")
+        now = datetime.now().astimezone()
+        web = self.web_url()
+        if scope == "lead":
+            if not target_id:
+                raise SalesError(422, "Für den Export eines Leads fehlt die Lead-ID.")
+            raw = await self.read("get_lead", {"leadId": target_id})
+            camps = await self._campaigns_by_id(set())
+            by_name = {str(c.get("name")): c for c in reversed(list(camps.values())) if c.get("name")}
+            lead = export.lead_from_detail(target_id, raw, by_name, web)
+            meta = export.ExportMeta(exported_at=now, scope="Einzelner Lead", kind="lead", title=lead.name or "Lead")
+            return [lead], meta
+
+        cid = target_id if scope == "campaign" else campaign_id
+        if scope == "campaign" and not cid:
+            raise SalesError(422, "Für den Export einer Kampagne fehlt die Kampagnen-ID.")
+        if scope == "all":
+            cid = None
+        rows, reported = await self.all_lead_rows(campaign_id=cid, status=status)
+        wanted = set(lead_ids or [])
+        if scope == "selection":
+            if not wanted:
+                raise SalesError(422, "Keine Leads ausgewählt.")
             rows = [r for r in rows if str(r.get("id")) in wanted]
             if not rows:
                 raise SalesError(404, "Die gewählten Leads wurden nicht gefunden (Filter oder Auswahl geändert?).")
-        leads = [export.lead_from_row(r, campaigns) for r in rows]
+        if not rows:
+            what = "dieser Kampagne" if scope == "campaign" else "in der Kundensuche"
+            filt = f" mit Status „{views.status_label(status)}“" if status else ""
+            raise SalesError(404, f"Keine Leads {what}{filt} – es gibt nichts zu exportieren.")
+        camps = await self._campaigns_by_id({str(r.get("campaignId")) for r in rows} | ({cid} if cid else set()))
+        leads = [export.lead_from_row(r, camps, web) for r in rows]
         notes: list[str] = []
-        if not wanted and reported > len(leads):
+        if scope != "selection" and reported > len(leads):
             notes.append(
                 f"Das Lead-Tool meldete {reported} Leads, geliefert wurden {len(leads)} "
                 "(Änderungen während des Exports); bitte bei Bedarf erneut exportieren."
             )
-        if len(leads) <= EXPORT_DETAIL_MAX:
-            gate = asyncio.Semaphore(EXPORT_DETAIL_PARALLEL)
-
-            async def enrich(lead: export.ExportLead) -> bool:
-                async with gate:
-                    try:
-                        export.apply_detail(lead, await self.read("get_lead", {"leadId": lead.id}))
-                    except SalesError as e:
-                        if len(leads) == 1:
-                            raise
-                        logger.info("export: lead file of one lead missing (%s)", e.status)
-                        return False
-                    return True
-
-            done = await asyncio.gather(*(enrich(x) for x in leads))
-            if not all(done):
-                notes.append(f"Zu {done.count(False)} Leads fehlen Belege und Verlauf (Lead-Akte nicht ladbar).")
-        else:
-            notes.append(f"Belege und Verlauf nur bis {EXPORT_DETAIL_MAX} Leads je Export; hier ausgelassen.")
-        parts = []
-        if campaign_id:
-            parts.append(f"Kampagne: {(campaigns.get(campaign_id) or {}).get('name') or campaign_id}")
+        notes += await self._enrich(leads)
+        leads = export.sort_leads(leads)
+        status_label = views.status_label(status) if status else ""
+        camp = camps.get(cid or "", {})
+        camp_name = str(camp.get("name") or (leads[0].campaign if scope == "campaign" and leads else "") or "")
+        filters = []
+        if cid and scope != "campaign":
+            filters.append(f"Kampagne: {camp_name or cid}")
         if status:
-            parts.append(f"Status: {views.status_label(status)}")
-        if wanted:
-            scope = f"Auswahl ({len(leads)} {'Lead' if len(leads) == 1 else 'Leads'})"
+            filters.append(f"Status: {status_label}")
+        if scope == "campaign":
+            title = f"Kampagne {camp_name}" if camp_name else "Kampagne"
+            readable = title
+        elif scope == "selection":
+            readable = f"Auswahl ({len(leads)} {'Lead' if len(leads) == 1 else 'Leads'})"
+            title = readable
         else:
-            scope = "Alle Leads"
+            title = readable = "Alle Leads"
+        line = ""
+        if scope == "campaign" and camp:
+            started = export.de_date(str(camp.get("created_at") or ""))
+            line = " · ".join(
+                x
+                for x in (
+                    str(camp.get("industry") or ""),
+                    str(camp.get("region") or ""),
+                    f"gestartet am {started}" if started else "",
+                    f"Quellen: {export.sources_label(camp.get('sources'))}" if camp.get("sources") else "",
+                )
+                if x
+            )
         meta = export.ExportMeta(
-            exported_at=datetime.now().astimezone(),
-            scope=scope,
-            filter_text=" · ".join(parts),
+            exported_at=now,
+            scope=readable,
+            filter_text=" · ".join(filters),
             note=" ".join(notes),
+            kind=scope,
+            title=title,
+            campaign_name=camp_name,
+            campaign_line=line,
+            status_label=status_label,
         )
         return leads, meta
 

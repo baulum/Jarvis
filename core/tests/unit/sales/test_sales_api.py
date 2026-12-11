@@ -242,6 +242,7 @@ def test_phone_gateway_allows_the_sales_paths() -> None:
         ("GET", "/api/sales/industries"),
         ("POST", f"/api/sales/leads/{LEAD_1}/redraft"),
         ("POST", "/api/sales/campaigns"),
+        ("GET", "/api/sales/leads/export"),  # Excel/CSV/PDF on the phone (scope=lead|campaign|all)
     ]
     for method, path in allowed:
         assert mobile_path_allowed(method, path), (method, path)
@@ -249,6 +250,8 @@ def test_phone_gateway_allows_the_sales_paths() -> None:
         ("DELETE", f"/api/sales/leads/{LEAD_1}"),
         ("POST", f"/api/sales/leads/{LEAD_1}/approve"),
         ("POST", f"/api/sales/leads/{LEAD_1}"),
+        ("POST", "/api/sales/leads/export"),  # the phone only needs the GET variant
+        ("GET", "/api/sales/leads/export/../../system/settings"),
         ("GET", "/api/sales/../system/settings"),
     ]:
         assert not mobile_path_allowed(method, path), (method, path)

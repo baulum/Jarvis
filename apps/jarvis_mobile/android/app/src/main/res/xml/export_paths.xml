@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lead exports of the Kundensuche (bridge/FileShare): only the app's cache folder exports/ is shared. -->
+<paths>
+    <cache-path name="exports" path="exports/" />
+</paths>

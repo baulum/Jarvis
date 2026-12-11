@@ -42,6 +42,8 @@ export function SalesView() {
   const st = status.data;
   const ov = st?.overview;
   const link = leadToolLink(st?.web_url, remote);
+  const statuses = useQuery(() => api.sales.statuses(), "sales-statuses");
+  const statusName = filter.status ? (statuses.data?.find((x) => x.id === filter.status)?.label ?? filter.status) : null;
 
   const showLeads = (campaign: string, leadStatus = "") => {
     setFilter({ campaign, status: leadStatus });
@@ -64,6 +66,7 @@ export function SalesView() {
         />
         <div className="flex-1" />
         {st && <ConnectionState st={st} />}
+        {st?.connected && st.capabilities.read && <ExportAll status={filter.status || null} statusName={statusName} />}
         {st?.capabilities.create_campaign && (
           <Button size="sm" variant="ghost" icon={<Plus className="size-3.5" />} onClick={() => setCreating(true)}>
             Kampagne starten
@@ -94,6 +97,34 @@ export function SalesView() {
       </div>
       {creating && <CampaignDialog onClose={() => setCreating(false)} onDone={() => void status.refetch()} />}
     </div>
+  );
+}
+
+/** „Alle Leads exportieren“: every lead of every campaign; with a status filter of the lead list, that filter is
+ *  offered first and named, the unfiltered export stays one click away. */
+function ExportAll({ status, statusName }: { status: string | null; statusName: string | null }) {
+  const exp = useLeadExport();
+  const sections = status
+    ? [
+        { id: "status", title: `Alle Leads mit Status „${statusName ?? status}“`, note: "Aktiver Filter der Lead-Liste, alle Kampagnen" },
+        { id: "all", title: "Alle Leads ohne Statusfilter" },
+      ]
+    : [{ id: "all", title: "Alle Leads aller Kampagnen" }];
+  return (
+    <ExportMenu
+      label="Alle Leads exportieren"
+      ariaLabel="Alle Leads exportieren"
+      busy={exp.busy !== null}
+      done={exp.doneKey !== null}
+      sections={sections}
+      onPick={(section, format) =>
+        void exp.run(
+          section === "status" && status
+            ? { key: "global", format, scope: "all", status, statusName }
+            : { key: "global", format, scope: "all" },
+        )
+      }
+    />
   );
 }
 
@@ -241,6 +272,7 @@ function Leads({
       return next;
     });
   const filterScope = { campaign_id: filter.campaign || undefined, status: filter.status || undefined };
+  const allScope = filter.campaign ? ({ scope: "campaign", id: filter.campaign } as const) : ({ scope: "all" } as const);
   const campaignName = filter.campaign ? (campaigns.data?.find((c) => c.id === filter.campaign)?.name ?? "gewählt") : null;
   const statusName = filter.status ? (statuses.data?.find((x) => x.id === filter.status)?.label ?? filter.status) : null;
   const loadedIds = page?.leads.map((l) => l.id) ?? [];
@@ -248,7 +280,11 @@ function Leads({
   const exportSelection = (format: ExportFormat) => {
     const ids = loadedIds.filter((id) => checked.has(id));
     const only = ids.length === 1 ? page?.leads.find((l) => l.id === ids[0]) : undefined;
-    void exp.run({ key: "selection", format, ...filterScope, lead_ids: ids, leadName: only?.name });
+    void exp.run(
+      only
+        ? { key: "selection", format, scope: "lead", id: only.id, leadName: only.name }
+        : { key: "selection", format, scope: "selection", ...filterScope, lead_ids: ids },
+    );
   };
   return (
     <div className="grid min-h-full grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
@@ -297,7 +333,9 @@ function Leads({
                     },
                   ]}
                   onPick={(section, format) =>
-                    section === "all" ? void exp.run({ key: "all", format, ...filterScope }) : exportSelection(format)
+                    section === "all"
+                      ? void exp.run({ key: "all", format, ...allScope, status: filter.status || undefined, campaignName, statusName })
+                      : exportSelection(format)
                   }
                 />
               )}
@@ -321,7 +359,7 @@ function Leads({
                     exporting={exp.busy?.key === l.id}
                     exported={exp.doneKey === l.id}
                     exportLocked={exp.busy !== null}
-                    onExport={(format) => void exp.run({ key: l.id, format, campaign_id: l.campaign_id ?? undefined, lead_ids: [l.id], leadName: l.name })}
+                    onExport={(format) => void exp.run({ key: l.id, format, scope: "lead", id: l.id, leadName: l.name })}
                   />
                 ))}
               </ul>
@@ -442,7 +480,7 @@ function LeadFile({ id, st }: { id: string; st: SalesStatus }) {
           done={exp.doneKey === d.id}
           disabled={exp.busy !== null}
           sections={[{ id: "lead", title: `„${d.company.name ?? "Lead"}“ exportieren` }]}
-          onPick={(_section, format) => void exp.run({ key: d.id, format, lead_ids: [d.id], leadName: d.company.name })}
+          onPick={(_section, format) => void exp.run({ key: d.id, format, scope: "lead", id: d.id, leadName: d.company.name })}
         />
       </header>
       {d.last_error && <p className="rounded-md border border-alarm/40 bg-alarm-deep/40 px-3 py-2 text-xs text-ink">{d.last_error}</p>}
@@ -567,6 +605,7 @@ function Campaigns({ onShowLeads }: { onShowLeads: (campaign: string, status?: s
   const q = useQuery(() => api.sales.campaigns(), "sales-campaigns", { topics: ["approval"], pollMs: 30_000 });
   const statuses = useQuery(() => api.sales.statuses(), "sales-statuses");
   const [open, setOpen] = useState<string | null>(null);
+  const exp = useLeadExport();
   if (q.loading) return <div className="p-8"><Skeleton rows={6} /></div>;
   if (q.error) return <div className="p-8"><ErrorState message={q.error} onRetry={q.refetch} /></div>;
   return (
@@ -579,7 +618,18 @@ function Campaigns({ onShowLeads }: { onShowLeads: (campaign: string, status?: s
         <Section title="Kampagnen" meta="neueste zuerst">
           <ul className="divide-y divide-seam">
             {q.data?.map((c) => (
-              <CampaignRow key={c.id} c={c} open={open === c.id} onToggle={() => setOpen(open === c.id ? null : c.id)} statuses={statuses.data ?? []} onShowLeads={onShowLeads} />
+              <CampaignRow
+                key={c.id}
+                c={c}
+                open={open === c.id}
+                onToggle={() => setOpen(open === c.id ? null : c.id)}
+                statuses={statuses.data ?? []}
+                onShowLeads={onShowLeads}
+                exporting={exp.busy?.key === `campaign:${c.id}`}
+                exported={exp.doneKey === `campaign:${c.id}`}
+                exportLocked={exp.busy !== null}
+                onExport={(format) => void exp.run({ key: `campaign:${c.id}`, format, scope: "campaign", id: c.id, campaignName: c.name })}
+              />
             ))}
           </ul>
         </Section>
@@ -588,23 +638,33 @@ function Campaigns({ onShowLeads }: { onShowLeads: (campaign: string, status?: s
   );
 }
 
+interface CampaignExport {
+  exporting: boolean;
+  exported: boolean;
+  exportLocked: boolean;
+  onExport: (format: ExportFormat) => void;
+}
+
 function CampaignRow({
   c,
   open,
   onToggle,
   statuses,
   onShowLeads,
+  ...ex
 }: {
   c: SalesCampaign;
   open: boolean;
   onToggle: () => void;
   statuses: SalesStatusOption[];
   onShowLeads: (campaign: string, status?: string) => void;
-}) {
+} & CampaignExport) {
   const counts = useMemo(() => orderedCounts(c.leads_by_status, statuses), [c.leads_by_status, statuses]);
+  const name = c.name ?? "Ohne Namen";
   return (
     <li>
-      <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-4 px-4 py-3 text-left hover:bg-plate-hi">
+      <div className="group flex items-center pr-2 hover:bg-plate-hi">
+      <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-4 py-3 pl-4 text-left">
         <div className="min-w-0 flex-1">
           <p className="truncate text-[0.8125rem] text-ink">{c.name ?? "Ohne Namen"}</p>
           <p className="truncate text-xs text-ink-faint">{[c.industry, c.region, c.created_at ? formatDateTime(c.created_at) : null].filter(Boolean).join(" · ")}</p>
@@ -613,7 +673,19 @@ function CampaignRow({
         <span className="type-data w-20 text-right text-ink-dim">{c.lead_count} Leads</span>
         <span className={`type-data w-24 text-right ${c.in_review ? "text-ember" : "text-ink-faint"}`}>{c.in_review} Freigabe</span>
       </button>
-      {open && <CampaignDetail c={c} counts={counts} onShowLeads={onShowLeads} />}
+      {/* quiet until the row is hovered or focused; stays while an export of this campaign runs */}
+      <span className={`ml-1 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100 ${ex.exporting || ex.exported || open ? "opacity-100" : "opacity-0"}`}>
+        <ExportMenu
+          ariaLabel={`Leads der Kampagne ${name} exportieren`}
+          busy={ex.exporting}
+          done={ex.exported}
+          disabled={ex.exportLocked || c.lead_count === 0}
+          sections={[{ id: "campaign", title: `Alle ${c.lead_count === 1 ? "1 Lead" : `${c.lead_count} Leads`} der Kampagne „${name}“` }]}
+          onPick={(_section, format) => ex.onExport(format)}
+        />
+      </span>
+      </div>
+      {open && <CampaignDetail c={c} counts={counts} onShowLeads={onShowLeads} {...ex} />}
     </li>
   );
 }
@@ -622,11 +694,12 @@ function CampaignDetail({
   c,
   counts,
   onShowLeads,
+  ...ex
 }: {
   c: SalesCampaign;
   counts: ReturnType<typeof orderedCounts>;
   onShowLeads: (campaign: string, status?: string) => void;
-}) {
+} & CampaignExport) {
   const q = useQuery(() => api.sales.campaign(c.id), `sales-campaign-${c.id}`);
   const d = q.data;
   return (
@@ -672,7 +745,20 @@ function CampaignDetail({
           ))}
         </div>
       )}
-      <div><Button size="sm" onClick={() => onShowLeads(c.id)}>Alle Leads dieser Kampagne</Button></div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" onClick={() => onShowLeads(c.id)}>Alle Leads dieser Kampagne</Button>
+        {c.lead_count > 0 && (
+          <ExportMenu
+            label="Leads exportieren"
+            ariaLabel={`Leads der Kampagne ${c.name ?? ""} exportieren`}
+            busy={ex.exporting}
+            done={ex.exported}
+            disabled={ex.exportLocked}
+            sections={[{ id: "campaign", title: `Alle ${c.lead_count === 1 ? "1 Lead" : `${c.lead_count} Leads`} dieser Kampagne` }]}
+            onPick={(_section, format) => ex.onExport(format)}
+          />
+        )}
+      </div>
     </div>
   );
 }
