@@ -88,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
+        expose_headers=["Content-Disposition", "X-Lead-Count"],  # file name and count of /api/sales/leads/export
     )
     # outermost: tunnel traffic only reaches /api/telephony/*, the mobile gateway port only mobile paths
     app.add_middleware(

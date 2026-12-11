@@ -3,8 +3,10 @@
 // „Neu formulieren“ and „Kampagne starten“ go through the Core's approvals; approving and sending a draft stay in the
 // Lead-Tool itself – this view only links there.
 import { ExternalLink, Inbox, PenLine, Plus, RefreshCw, Search, Users } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ExportMenu } from "../components/sales/ExportMenu";
 import { Button, Dialog, EmptyState, ErrorState, Field, KeyValue, Section, Skeleton, StatusText, Tabs, Tag } from "../components/ui";
+import { useLeadExport } from "../hooks/useLeadExport";
 import { useAction, useQuery } from "../hooks/useQuery";
 import { formatDateTime, formatMs, formatRelative, formatUsd } from "../lib/format";
 import { openExternal } from "../lib/native";
@@ -12,6 +14,7 @@ import {
   actionMessage,
   campaignTone,
   channelLabel,
+  exportScopeLabel,
   formatScore,
   leadToolLink,
   newRequestId,
@@ -19,6 +22,7 @@ import {
   sourceLabel,
   stageTone,
   type CampaignInput,
+  type ExportFormat,
   type SalesCampaign,
   type SalesLead,
   type SalesStatus,
@@ -213,6 +217,8 @@ function Leads({
 }) {
   const [pages, setPages] = useState(1);
   const [selected, setSelected] = useState<string | null>(null);
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+  const exp = useLeadExport();
   const statuses = useQuery(() => api.sales.statuses(), "sales-statuses");
   const campaigns = useQuery(() => api.sales.campaigns(), "sales-campaigns");
   const key = `${filter.campaign}|${filter.status}|${pages}`;
@@ -224,9 +230,26 @@ function Leads({
   const change = (f: { campaign: string; status: string }) => {
     setPages(1);
     setSelected(null);
+    setChecked(new Set()); // a selection belongs to the list it was made in
     setFilter(f);
   };
   const page = q.data;
+  const toggle = (id: string) =>
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const filterScope = { campaign_id: filter.campaign || undefined, status: filter.status || undefined };
+  const campaignName = filter.campaign ? (campaigns.data?.find((c) => c.id === filter.campaign)?.name ?? "gewählt") : null;
+  const statusName = filter.status ? (statuses.data?.find((x) => x.id === filter.status)?.label ?? filter.status) : null;
+  const loadedIds = page?.leads.map((l) => l.id) ?? [];
+  const checkedCount = loadedIds.filter((id) => checked.has(id)).length;
+  const exportSelection = (format: ExportFormat) => {
+    const ids = loadedIds.filter((id) => checked.has(id));
+    const only = ids.length === 1 ? page?.leads.find((l) => l.id === ids[0]) : undefined;
+    void exp.run({ key: "selection", format, ...filterScope, lead_ids: ids, leadName: only?.name });
+  };
   return (
     <div className="grid min-h-full grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
       <div className="flex min-w-0 flex-col gap-3 border-seam px-6 py-5 lg:border-r">
@@ -244,7 +267,41 @@ function Leads({
         {q.error && <ErrorState message={q.error} onRetry={q.refetch} />}
         {page && (
           <>
-            <p className="text-xs text-ink-faint" aria-live="polite">{page.total === 1 ? "1 Lead" : `${page.total} Leads`}{filter.status || filter.campaign ? " für diesen Filter" : ""}</p>
+            <div className="flex min-h-8 items-center gap-2">
+              {page.leads.length > 0 && (
+                <SelectAll
+                  total={loadedIds.length}
+                  checked={checkedCount}
+                  more={page.more > 0}
+                  onChange={(all) => setChecked(all ? new Set(loadedIds) : new Set())}
+                />
+              )}
+              <p className="min-w-0 flex-1 truncate text-xs text-ink-faint" aria-live="polite">
+                {page.total === 1 ? "1 Lead" : `${page.total} Leads`}{filter.status || filter.campaign ? " für diesen Filter" : ""}
+                {checkedCount > 0 ? ` · ${checkedCount} ausgewählt` : ""}
+              </p>
+              {page.total > 0 && (
+                <ExportMenu
+                  label="Exportieren"
+                  ariaLabel="Leads exportieren"
+                  busy={exp.busy !== null && (exp.busy.key === "all" || exp.busy.key === "selection")}
+                  done={exp.doneKey === "all" || exp.doneKey === "selection"}
+                  disabled={exp.busy !== null}
+                  sections={[
+                    { id: "all", title: exportScopeLabel(page.total, { campaign: campaignName, status: statusName }) },
+                    {
+                      id: "selection",
+                      title: `Auswahl exportieren (${checkedCount})`,
+                      note: checkedCount === 0 ? "Leads in der Liste ankreuzen, um nur sie zu exportieren." : undefined,
+                      disabled: checkedCount === 0,
+                    },
+                  ]}
+                  onPick={(section, format) =>
+                    section === "all" ? void exp.run({ key: "all", format, ...filterScope }) : exportSelection(format)
+                  }
+                />
+              )}
+            </div>
             {page.leads.length === 0 ? (
               <EmptyState title="Keine Leads für diesen Filter.">
                 {filter.status || filter.campaign ? (
@@ -253,7 +310,20 @@ function Leads({
               </EmptyState>
             ) : (
               <ul className="plate divide-y divide-seam">
-                {page.leads.map((l) => <LeadRow key={l.id} lead={l} active={l.id === selected} onSelect={() => setSelected(l.id)} />)}
+                {page.leads.map((l) => (
+                  <LeadRow
+                    key={l.id}
+                    lead={l}
+                    active={l.id === selected}
+                    checked={checked.has(l.id)}
+                    onCheck={() => toggle(l.id)}
+                    onSelect={() => setSelected(l.id)}
+                    exporting={exp.busy?.key === l.id}
+                    exported={exp.doneKey === l.id}
+                    exportLocked={exp.busy !== null}
+                    onExport={(format) => void exp.run({ key: l.id, format, campaign_id: l.campaign_id ?? undefined, lead_ids: [l.id], leadName: l.name })}
+                  />
+                ))}
               </ul>
             )}
             {page.more > 0 && (
@@ -271,22 +341,76 @@ function Leads({
   );
 }
 
-function LeadRow({ lead, active, onSelect }: { lead: SalesLead; active: boolean; onSelect: () => void }) {
+/** "Alle auswählen" for the leads that are loaded (a list may continue below "Weitere laden"). */
+function SelectAll({ total, checked, more, onChange }: { total: number; checked: number; more: boolean; onChange: (all: boolean) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const all = total > 0 && checked === total;
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = checked > 0 && !all;
+  }, [checked, all]);
   return (
-    <li>
-      <button
-        type="button"
-        onClick={onSelect}
-        aria-current={active ? "true" : undefined}
-        className={`flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors ${active ? "bg-plate-hi" : "hover:bg-plate-hi/60"}`}
-      >
+    <input
+      ref={ref}
+      type="checkbox"
+      checked={all}
+      onChange={() => onChange(!all)}
+      aria-label="Alle auswählen"
+      title={more ? `Wählt die ${total} geladenen Leads aus` : "Alle auswählen"}
+      className="size-4 shrink-0 cursor-pointer accent-arc"
+    />
+  );
+}
+
+function LeadRow({
+  lead,
+  active,
+  checked,
+  onCheck,
+  onSelect,
+  exporting,
+  exported,
+  exportLocked,
+  onExport,
+}: {
+  lead: SalesLead;
+  active: boolean;
+  checked: boolean;
+  onCheck: () => void;
+  onSelect: () => void;
+  exporting: boolean;
+  exported: boolean;
+  exportLocked: boolean;
+  onExport: (format: ExportFormat) => void;
+}) {
+  const name = lead.name ?? "Ohne Namen";
+  return (
+    <li className={`group flex items-center gap-1 pr-1.5 pl-3.5 transition-colors ${active ? "bg-plate-hi" : "hover:bg-plate-hi/60"}`}>
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={onCheck}
+        aria-label={`${name} auswählen`}
+        className="size-4 shrink-0 cursor-pointer accent-arc"
+      />
+      <button type="button" onClick={onSelect} aria-current={active ? "true" : undefined} className="flex min-w-0 flex-1 items-center gap-3 py-2.5 pl-2.5 text-left">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[0.8125rem] text-ink">{lead.name ?? "Ohne Namen"}</p>
+          <p className="truncate text-[0.8125rem] text-ink">{name}</p>
           <p className="truncate text-xs text-ink-faint">{[lead.campaign_name, lead.address].filter(Boolean).join(" · ")}</p>
         </div>
         <StatusText tone={stageTone(lead.stage)}>{lead.status_label}</StatusText>
         <span className="type-data w-14 text-right text-ink-dim" title="Score · Priorität">{formatScore(lead.score, lead.priority)}</span>
       </button>
+      {/* quiet until the row is hovered or focused; stays while an export of this lead runs */}
+      <span className={`transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100 ${exporting || exported ? "opacity-100" : "opacity-0"}`}>
+        <ExportMenu
+          ariaLabel={`${name} exportieren`}
+          busy={exporting}
+          done={exported}
+          disabled={exportLocked}
+          sections={[{ id: "lead", title: `„${name}“ exportieren` }]}
+          onPick={(_section, format) => onExport(format)}
+        />
+      </span>
     </li>
   );
 }
@@ -295,6 +419,7 @@ function LeadFile({ id, st }: { id: string; st: SalesStatus }) {
   const q = useQuery(() => api.sales.lead(id), `sales-lead-${id}`, { topics: ["approval"] });
   const remote = useApp((s) => s.remote);
   const [redraft, setRedraft] = useState(false);
+  const exp = useLeadExport();
   if (q.loading) return <Skeleton rows={10} />;
   if (q.error) return <ErrorState message={q.error} onRetry={q.refetch} />;
   const d = q.data!;
@@ -310,6 +435,15 @@ function LeadFile({ id, st }: { id: string; st: SalesStatus }) {
           <p className="mt-0.5 text-xs text-ink-faint">{d.campaign_name}</p>
         </div>
         <StatusText tone={stageTone(d.stage)}>{d.status_label}</StatusText>
+        <ExportMenu
+          label="Exportieren"
+          ariaLabel="Lead exportieren"
+          busy={exp.busy?.key === d.id}
+          done={exp.doneKey === d.id}
+          disabled={exp.busy !== null}
+          sections={[{ id: "lead", title: `„${d.company.name ?? "Lead"}“ exportieren` }]}
+          onPick={(_section, format) => void exp.run({ key: d.id, format, lead_ids: [d.id], leadName: d.company.name })}
+        />
       </header>
       {d.last_error && <p className="rounded-md border border-alarm/40 bg-alarm-deep/40 px-3 py-2 text-xs text-ink">{d.last_error}</p>}
 

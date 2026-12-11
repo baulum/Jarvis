@@ -5,17 +5,21 @@ exist here: that stays in the Lead-Tool."""
 
 from __future__ import annotations
 
+import asyncio
 import re
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from jarvis.api.deps import current_principal, get_state
 from jarvis.app_state import AppState
 from jarvis.db import session_scope
 from jarvis.db.models import Approval
+from jarvis.sales import export
 from jarvis.sales.service import SalesError, SalesService
+from jarvis.security.audit import audit
 from jarvis.security.auth import Principal
 
 router = APIRouter(prefix="/api/sales")
@@ -94,6 +98,62 @@ async def leads(
         return await _svc(st).leads(campaign_id=campaign_id, status=status, limit=limit, offset=offset)
     except SalesError as e:
         raise _http(e) from e
+
+
+# ------------------------------------------------------------------ export (declared before /leads/{lid})
+ExportFormat = Literal["xlsx", "csv", "pdf"]
+STATUS_RE = r"^[A-Z_]{3,40}$"
+MAX_EXPORT_IDS = 5000
+
+
+class ExportBody(BaseModel):
+    format: ExportFormat
+    campaign_id: str | None = Field(default=None, pattern=UUID_RE)
+    status: str | None = Field(default=None, pattern=STATUS_RE)
+    lead_ids: list[str] = Field(default_factory=list, max_length=MAX_EXPORT_IDS)
+
+
+async def _export(st: AppState, p: Principal, body: ExportBody) -> Response:
+    ids = [_uuid(i) for i in body.lead_ids]
+    svc = _svc(st)
+    try:
+        leads, meta = await svc.export_bundle(campaign_id=body.campaign_id, status=body.status, lead_ids=ids)
+        data = await asyncio.to_thread(export.build, body.format, leads, meta)
+    except SalesError as e:
+        raise _http(e) from e
+    except ImportError as e:  # reportlab / openpyxl missing in this Core's environment
+        raise HTTPException(503, "Die Bibliothek für diesen Export fehlt im Core (uv sync im Ordner core).") from e
+    name = export.filename(leads, body.format, meta.exported_at)
+    await audit(
+        p.label,
+        "sales.export",
+        details={"format": body.format, "leads": len(leads), "selection": bool(ids), "bytes": len(data)},
+    )
+    return Response(
+        data,
+        media_type=export.FORMATS[body.format][0],
+        headers={"Content-Disposition": export.content_disposition(name), "X-Lead-Count": str(len(leads))},
+    )
+
+
+@router.get("/leads/export")
+async def export_leads_get(
+    fmt: Annotated[ExportFormat, Query(alias="format")],
+    campaign_id: Annotated[str | None, Query(pattern=UUID_RE)] = None,
+    status: Annotated[str | None, Query(pattern=STATUS_RE)] = None,
+    lead_ids: Annotated[list[str] | None, Query(max_length=MAX_EXPORT_IDS)] = None,
+    st: AppState = StateDep,
+    p: Principal = Sir,
+) -> Response:
+    """Download of all leads of the filter, or of ``lead_ids`` (repeat the parameter): Excel, CSV or PDF."""
+    body = ExportBody(format=fmt, campaign_id=campaign_id, status=status, lead_ids=lead_ids or [])
+    return await _export(st, p, body)
+
+
+@router.post("/leads/export")
+async def export_leads_post(body: ExportBody, st: AppState = StateDep, p: Principal = Sir) -> Response:
+    """Same as the GET variant, for selections too long for a URL."""
+    return await _export(st, p, body)
 
 
 @router.get("/leads/{lid}")

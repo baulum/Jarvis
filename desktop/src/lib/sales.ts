@@ -181,6 +181,79 @@ export interface CampaignInput {
   budget_usd?: number;
 }
 
+// ------------------------------------------------------------------ export (Excel, CSV, PDF)
+export type ExportFormat = "xlsx" | "csv" | "pdf";
+
+export const EXPORT_FORMATS: { id: ExportFormat; label: string; hint: string; mime: string; name: string }[] = [
+  { id: "xlsx", label: "Excel", hint: ".xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name: "Excel-Tabelle" },
+  { id: "csv", label: "CSV", hint: ".csv, für deutsches Excel", mime: "text/csv", name: "CSV-Datei" },
+  { id: "pdf", label: "PDF", hint: ".pdf", mime: "application/pdf", name: "PDF-Dokument" },
+];
+
+export interface SalesExportRequest {
+  format: ExportFormat;
+  campaign_id?: string;
+  status?: string;
+  /** empty or missing = every lead of the filter */
+  lead_ids?: string[];
+}
+
+export interface SalesExportFile {
+  blob: Blob;
+  /** from the Core's Content-Disposition; null when the browser does not expose the header */
+  filename: string | null;
+  count: number | null;
+}
+
+/** The file name out of a Content-Disposition header (plain or RFC 5987 `filename*`), without any path part. */
+export function filenameFromDisposition(header: string | null | undefined): string | null {
+  if (!header) return null;
+  const star = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header);
+  let name: string | null = null;
+  if (star) {
+    try {
+      name = decodeURIComponent(star[1]!.trim().replace(/\+/g, "%20"));
+    } catch {
+      name = null;
+    }
+  }
+  name ??= /filename\s*=\s*"([^"]*)"/i.exec(header)?.[1] ?? /filename\s*=\s*([^;]+)/i.exec(header)?.[1]?.trim() ?? null;
+  const base = name?.split(/[\\/]/).pop()?.trim();
+  return base ? base : null;
+}
+
+/** ASCII file-name part, same rules as the Core (umlauts become ae/oe/ue/ss). */
+export function fileSlug(text: string, fallback = "lead"): string {
+  const t = text
+    .trim()
+    .toLowerCase()
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/ß/g, "ss")
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .replace(/-+$/g, "");
+  return t || fallback;
+}
+
+/** Name used when the Core's header is not readable: `leads_2026-12-11.xlsx`, one lead: `lead_<firma>.pdf`. */
+export function fallbackExportName(format: ExportFormat, opts: { leadName?: string | null; single?: boolean; now?: Date }): string {
+  if (opts.single) return `lead_${fileSlug(opts.leadName ?? "")}.${format}`;
+  const d = opts.now ?? new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `leads_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.${format}`;
+}
+
+/** What "Alle exportieren" covers, as one line: "Alle 166 Leads (Filter: Kampagne Elektriker · Status Gefunden)". */
+export function exportScopeLabel(total: number | null | undefined, filter: { campaign?: string | null; status?: string | null }): string {
+  const parts = [filter.campaign ? `Kampagne ${filter.campaign}` : null, filter.status ? `Status ${filter.status}` : null].filter(Boolean);
+  const count = total === null || total === undefined ? "Alle Leads" : total === 1 ? "Der 1 Lead" : `Alle ${total} Leads`;
+  return parts.length ? `${count} (Filter: ${parts.join(" · ")})` : `${count} (ohne Filter)`;
+}
+
 /** Colour meaning as in the Lead-Tool: found/active = arc, needs a human = ember, failure = alarm. */
 export function stageTone(stage: StageKey | null | undefined): Tone {
   switch (stage) {

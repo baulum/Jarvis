@@ -58,6 +58,8 @@ export interface Toast {
   title: string;
   body?: string;
   action?: ViewTarget & { label: string };
+  /** a button that runs code instead of switching view (e.g. "Im Finder zeigen") */
+  run?: { label: string; onClick: () => void };
   /** stays until Sir closes it */
   sticky?: boolean;
 }

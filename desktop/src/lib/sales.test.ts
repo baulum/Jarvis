@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { actionMessage, campaignTone, formatScore, leadToolLink, newRequestId, orderedCounts, stageTone } from "./sales";
+import {
+  actionMessage,
+  campaignTone,
+  exportScopeLabel,
+  fallbackExportName,
+  fileSlug,
+  filenameFromDisposition,
+  formatScore,
+  leadToolLink,
+  newRequestId,
+  orderedCounts,
+  stageTone,
+} from "./sales";
 
 describe("leadToolLink", () => {
   it("links into the Lead-Tool on the Core's own computer", () => {
@@ -53,5 +65,30 @@ describe("helpers", () => {
     const a = newRequestId();
     expect(a).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
     expect(newRequestId()).not.toBe(a);
+  });
+});
+
+describe("export helpers", () => {
+  it("reads the file name from the Core's Content-Disposition (plain and RFC 5987)", () => {
+    expect(filenameFromDisposition('attachment; filename="leads_2026-12-11.xlsx"; filename*=UTF-8\'\'leads_2026-12-11.xlsx')).toBe("leads_2026-12-11.xlsx");
+    expect(filenameFromDisposition('attachment; filename="lead_a.pdf"')).toBe("lead_a.pdf");
+    expect(filenameFromDisposition("attachment; filename*=UTF-8''lead_m%C3%BCller.csv")).toBe("lead_müller.csv");
+    expect(filenameFromDisposition('attachment; filename="../../etc/passwd"')).toBe("passwd"); // never a path
+    expect(filenameFromDisposition(null)).toBeNull();
+    expect(filenameFromDisposition("inline")).toBeNull();
+  });
+
+  it("builds file names like the Core does", () => {
+    expect(fileSlug("Müller & Söhne GmbH")).toBe("mueller-soehne-gmbh");
+    expect(fileSlug("  ")).toBe("lead");
+    expect(fallbackExportName("xlsx", { now: new Date(2026, 11, 11) })).toBe("leads_2026-12-11.xlsx");
+    expect(fallbackExportName("pdf", { single: true, leadName: "Strauß Elektro" })).toBe("lead_strauss-elektro.pdf");
+  });
+
+  it("names what 'all' covers, including the filter", () => {
+    expect(exportScopeLabel(166, {})).toBe("Alle 166 Leads (ohne Filter)");
+    expect(exportScopeLabel(12, { campaign: "Elektriker München" })).toBe("Alle 12 Leads (Filter: Kampagne Elektriker München)");
+    expect(exportScopeLabel(3, { campaign: "X", status: "Gefunden" })).toBe("Alle 3 Leads (Filter: Kampagne X · Status Gefunden)");
+    expect(exportScopeLabel(1, { status: "Gefunden" })).toBe("Der 1 Lead (Filter: Status Gefunden)");
   });
 });

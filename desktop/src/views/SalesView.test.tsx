@@ -52,7 +52,7 @@ vi.mock("../store/app", async () => {
   const useApp = create(() => ({ pushToast: vi.fn(), token: "t", remote: false, versions: {} as Record<string, number> }));
   return { useApp, api };
 });
-vi.mock("../lib/native", () => ({ openExternal }));
+vi.mock("../lib/native", () => ({ openExternal, saveBytes: vi.fn(), revealPath: vi.fn(), canReveal: () => false }));
 
 import { SalesView } from "./SalesView";
 

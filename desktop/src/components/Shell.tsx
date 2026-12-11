@@ -41,6 +41,18 @@ export function Toasts() {
                   {t.action.label}
                 </button>
               )}
+              {t.run && (
+                <button
+                  type="button"
+                  className="mt-2 h-7 rounded-full bg-arc px-3 text-[0.8125rem] font-medium text-void transition-transform hover:bg-white active:scale-[0.97]"
+                  onClick={() => {
+                    t.run!.onClick();
+                    dismiss(t.id);
+                  }}
+                >
+                  {t.run.label}
+                </button>
+              )}
             </div>
             <button type="button" aria-label="Meldung schließen" onClick={() => dismiss(t.id)} className="-mt-1 -mr-1 rounded-lg p-1.5 text-ink-faint hover:bg-plate-hi hover:text-ink">
               <X className="size-3.5" />

@@ -68,6 +68,7 @@ Handy (Flutter, TLS-GW) ─┼─ /api/sales/* ── SalesService              
 | GET | `/outbox` | Zahl aus `status`, `available: false` |
 | GET | `/analytics` | berechnet aus `list_campaigns` + `status` |
 | GET | `/industries?q=` | `find_industry` |
+| GET, POST | `/leads/export` `format=xlsx\|csv\|pdf`, `campaign_id`, `status`, `lead_ids` | `list_leads` (alle Seiten) + `get_lead`, siehe „Export“ |
 | POST | `/leads/{id}/redraft` `{note, request_id}` | Executor → `ext_pje_sales_ai_request_redraft` |
 | POST | `/campaigns` `{region, industry_key, …, request_id}` | Executor → `ext_pje_sales_ai_create_campaign` |
 
@@ -84,6 +85,30 @@ Fehlermeldungen werden vor der Ausgabe von Zugangsdaten in URLs bereinigt.
 * **Handy:** Bildschirm `/sales`, gleiche Endpunkte über die Allowlist des TLS-Gateways, Bausteine aus `hud.dart`.
 * **Browser-/Remote-Client:** nutzt die Desktop-Oberfläche; der Sprung ins Lead-Tool erscheint nur, wenn `web_url`
   vom Client aus erreichbar ist (nicht `127.0.0.1` bei Remote).
+
+### Export (2026-12-11)
+Im Tab „Leads“ (Kopfleiste der Liste, Zeilenmenü, Lead-Akte) lassen sich Leads als Excel, CSV und PDF laden. Der Core
+(`jarvis.sales.export`, `SalesService.export_bundle`) baut die Datei aus denselben MCP-Antworten, ohne Abfrage im
+Lead-Tool zu kopieren und ohne Änderung am Lead-Tool:
+* **Vollständigkeit:** `list_leads` wird in Seiten à 200 bis „weitere = 0“ durchgeblättert (doppelte IDs, die sich
+  durch die Sortierung nach letzter Änderung verschieben, fallen weg; eine leere Seite beendet die Schleife). Ohne
+  Filter sind es alle Leads aller Kampagnen. Meldet das Lead-Tool mehr, als geliefert wurde, steht ein Hinweis in der
+  Datei.
+* **Auswahl:** `lead_ids` wird innerhalb des Filters angewendet (`list_leads` kennt keinen ID-Filter); unbekannte IDs
+  ergeben 404. Für Auswahlen, die nicht in eine URL passen, gibt es `POST`.
+* **Anreicherung:** bis 500 Leads je Export wird zusätzlich `get_lead` aufgerufen (6 parallel): Branche, Belege,
+  Score-Begründung, Verlauf, letzte Änderung. Darüber werden diese Felder ausgelassen und es steht ein Hinweis in der
+  Datei. Branche und Kampagnendatum kommen sonst aus `list_campaigns` (höchstens die 50 neuesten Kampagnen).
+* **Formate:** CSV wie der Export des Lead-Tools (Semikolon, UTF-8 mit BOM, CRLF, Formel-Schutz, Telefonnummern mit
+  „+“ bleiben lesbar). Excel mit `openpyxl` (Blätter „Leads“ und „Übersicht“, fixierte Kopfzeile, Autofilter, Links,
+  leere CRM-Spalten, Text nie als Formel). PDF mit `reportlab` (Vera-Schrift eingebettet, Umlaute ohne Systemschrift):
+  Liste im Querformat, ein einzelner Lead als Datenblatt im Hochformat.
+* **Nicht erfunden:** Das Lead-Tool speichert keinen Ansprechpartner und keinen Google-Maps-Link; die Spalte „Google
+  Maps“ ist eine Suche nach Name und Adresse. Ein Lead-Änderungsdatum liefert nur die Lead-Akte.
+* **Audit:** jeder Export schreibt `sales.export` (Format, Anzahl, Auswahl ja/nein, Bytes) ins Audit-Log. Das
+  Mobil-Gateway lässt den Export nicht durch (nur Desktop und Browser-Client).
+* **Desktop:** Speichern-Dialog mit Downloads als Startordner, danach Hinweis mit „Im Finder zeigen“ (nur in der
+  App, braucht die Berechtigung `opener:allow-reveal-item-in-dir`, also einen neu gebauten Desktop-Build).
 
 ### Keine neuen Tabellen, keine Migrationen
 Weder in der Jarvis- noch in der Lead-Tool-Datenbank. Jarvis schreibt nur über die zwei vorhandenen MCP-Aktionen.

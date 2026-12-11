@@ -78,6 +78,8 @@ import type {
   SalesAnalytics,
   SalesCampaign,
   SalesCampaignDetail,
+  SalesExportFile,
+  SalesExportRequest,
   SalesIndustries,
   SalesLeadDetail,
   SalesLeadPage,
@@ -86,6 +88,7 @@ import type {
   SalesStatus,
   SalesStatusOption,
 } from "./sales";
+import { filenameFromDisposition } from "./sales";
 import type { DesktopBuild } from "./build";
 import type { SlashCommand } from "./slash";
 import type { TimelineEvent } from "./timeline";
@@ -479,6 +482,15 @@ export function createApi(opts: ApiOptions) {
       outbox: () => get<SalesOutbox>("/sales/outbox"),
       analytics: () => get<SalesAnalytics>("/sales/analytics"),
       industries: (q: string) => get<SalesIndustries>("/sales/industries", { q }),
+      /** All leads of the filter (or the chosen ones) as a file; the Core pages through every page of the Lead-Tool. */
+      exportLeads: async (body: SalesExportRequest): Promise<SalesExportFile> => {
+        const res = await raw("POST", "/sales/leads/export", body, undefined, 300_000);
+        return {
+          blob: await res.blob(),
+          filename: filenameFromDisposition(res.headers.get("Content-Disposition")),
+          count: Number(res.headers.get("X-Lead-Count")) || null,
+        };
+      },
       redraft: (lid: string, note: string, requestId: string) =>
         post<SalesActionResult>(`/sales/leads/${id(lid)}/redraft`, { note, request_id: requestId }),
       createCampaign: (body: CampaignInput, requestId: string) =>

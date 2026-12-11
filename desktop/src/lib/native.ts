@@ -90,6 +90,7 @@ export async function saveBytes(
   defaultName: string,
   bytes: Uint8Array,
   filter: { name: string; extensions: string[]; mime?: string } = { name: "ZIP-Archiv", extensions: ["zip"], mime: "application/zip" },
+  opts: { startInDownloads?: boolean } = {},
 ): Promise<string | null> {
   if (!inTauri()) {
     const blob = new Blob([bytes as BlobPart], { type: filter.mime ?? "application/octet-stream" });
@@ -101,11 +102,39 @@ export async function saveBytes(
     return defaultName;
   }
   const { save } = await import("@tauri-apps/plugin-dialog");
-  const path = await save({ defaultPath: defaultName, filters: filter.extensions.length ? [{ name: filter.name, extensions: filter.extensions }] : [] });
+  const path = await save({ defaultPath: await defaultSavePath(defaultName, opts.startInDownloads), filters: filter.extensions.length ? [{ name: filter.name, extensions: filter.extensions }] : [] });
   if (!path) return null;
   const { writeFile } = await import("@tauri-apps/plugin-fs");
   await writeFile(path, bytes);
   return path;
+}
+
+/** The suggested path of a save dialog: in the Downloads folder when asked for (falls back to the bare name). */
+async function defaultSavePath(name: string, downloads = false): Promise<string> {
+  if (!downloads) return name;
+  try {
+    const { downloadDir, join } = await import("@tauri-apps/api/path");
+    return await join(await downloadDir(), name);
+  } catch {
+    return name;
+  }
+}
+
+/** Shows a saved file in Finder / Explorer. False outside the desktop app (a browser has no real path to show). */
+export async function revealPath(path: string): Promise<boolean> {
+  if (!inTauri()) return false;
+  try {
+    const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+    await revealItemInDir(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether saved files can be shown in the file manager (desktop app only). */
+export function canReveal(): boolean {
+  return inTauri();
 }
 
 /** True when the app runs on macOS (features that drive the Mac itself are hidden elsewhere). */

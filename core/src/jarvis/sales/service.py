@@ -16,10 +16,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
 from jarvis.mcp.client import registry_name
-from jarvis.sales import views
+from jarvis.sales import export, views
 from jarvis.security.auth import Principal
 from jarvis.tools.executor import ToolResult, ToolUserError, args_hash
 from jarvis.tools.registry import ToolContext
@@ -33,6 +34,10 @@ SERVER = "pje_sales_ai"
 DEFAULT_WEB_URL = "http://127.0.0.1:3100"
 CALL_TIMEOUT_S = 30.0
 ACTIONS = {"redraft": "request_redraft", "create_campaign": "create_campaign"}
+EXPORT_PAGE = 200  # the Lead-Tool's maximum per list_leads call
+EXPORT_MAX_PAGES = 500  # 100,000 leads: a stop against a Lead-Tool that never reports "no more"
+EXPORT_DETAIL_MAX = 500  # lead files (get_lead) are fetched for exports up to this size
+EXPORT_DETAIL_PARALLEL = 6
 READ_TOOLS = ("status", "list_campaigns", "get_campaign", "list_leads", "get_lead", "review_queue", "find_industry")
 
 
@@ -162,6 +167,98 @@ class SalesService:
 
     async def lead(self, lead_id: str) -> dict[str, Any]:
         return views.lead_detail(await self.read("get_lead", {"leadId": lead_id}))
+
+    # ------------------------------------------------------------------ export
+    async def all_lead_rows(self, *, campaign_id: str | None, status: str | None) -> tuple[list[dict[str, Any]], int]:
+        """Every lead of the filter: pages through ``list_leads`` until the Lead-Tool reports nothing more.
+
+        Returns the raw rows (de-duplicated: the Lead-Tool orders by last change, so a lead updated while paging can
+        show up twice) and the total the Lead-Tool reported with the first page."""
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        reported = 0
+        offset = 0
+        for _ in range(EXPORT_MAX_PAGES):
+            args: dict[str, Any] = {"limit": EXPORT_PAGE, "offset": offset}
+            if campaign_id:
+                args["campaignId"] = campaign_id
+            if status:
+                args["status"] = status
+            raw = await self.read("list_leads", args)
+            page = raw if isinstance(raw, dict) else {}
+            total = page.get("gesamt")
+            if offset == 0:
+                reported = total if isinstance(total, int) else 0
+            leads_raw = page.get("leads")
+            batch = [r for r in leads_raw if isinstance(r, dict)] if isinstance(leads_raw, list) else []
+            for r in batch:
+                rid = str(r.get("id"))
+                if rid not in seen:
+                    seen.add(rid)
+                    rows.append(r)
+            offset += len(batch)
+            weitere = page.get("weitere")
+            if not batch or not isinstance(weitere, int) or weitere <= 0:
+                break
+        return rows, reported
+
+    async def export_bundle(
+        self, *, campaign_id: str | None, status: str | None, lead_ids: list[str]
+    ) -> tuple[list[export.ExportLead], export.ExportMeta]:
+        """Leads for an export: all of the filter, or only ``lead_ids`` within it – completed with the campaigns'
+        industry and, up to ``EXPORT_DETAIL_MAX`` leads, the lead file (evidence, history, score reasons)."""
+        try:
+            campaigns = {c["id"]: c for c in await self.campaigns() if c.get("id")}
+        except SalesError:
+            campaigns = {}  # the list is only a nicety (industry, campaign date); the leads carry their campaign name
+        rows, reported = await self.all_lead_rows(campaign_id=campaign_id, status=status)
+        wanted = set(lead_ids)
+        if wanted:
+            rows = [r for r in rows if str(r.get("id")) in wanted]
+            if not rows:
+                raise SalesError(404, "Die gewählten Leads wurden nicht gefunden (Filter oder Auswahl geändert?).")
+        leads = [export.lead_from_row(r, campaigns) for r in rows]
+        notes: list[str] = []
+        if not wanted and reported > len(leads):
+            notes.append(
+                f"Das Lead-Tool meldete {reported} Leads, geliefert wurden {len(leads)} "
+                "(Änderungen während des Exports); bitte bei Bedarf erneut exportieren."
+            )
+        if len(leads) <= EXPORT_DETAIL_MAX:
+            gate = asyncio.Semaphore(EXPORT_DETAIL_PARALLEL)
+
+            async def enrich(lead: export.ExportLead) -> bool:
+                async with gate:
+                    try:
+                        export.apply_detail(lead, await self.read("get_lead", {"leadId": lead.id}))
+                    except SalesError as e:
+                        if len(leads) == 1:
+                            raise
+                        logger.info("export: lead file of one lead missing (%s)", e.status)
+                        return False
+                    return True
+
+            done = await asyncio.gather(*(enrich(x) for x in leads))
+            if not all(done):
+                notes.append(f"Zu {done.count(False)} Leads fehlen Belege und Verlauf (Lead-Akte nicht ladbar).")
+        else:
+            notes.append(f"Belege und Verlauf nur bis {EXPORT_DETAIL_MAX} Leads je Export; hier ausgelassen.")
+        parts = []
+        if campaign_id:
+            parts.append(f"Kampagne: {(campaigns.get(campaign_id) or {}).get('name') or campaign_id}")
+        if status:
+            parts.append(f"Status: {views.status_label(status)}")
+        if wanted:
+            scope = f"Auswahl ({len(leads)} {'Lead' if len(leads) == 1 else 'Leads'})"
+        else:
+            scope = "Alle Leads"
+        meta = export.ExportMeta(
+            exported_at=datetime.now().astimezone(),
+            scope=scope,
+            filter_text=" · ".join(parts),
+            note=" ".join(notes),
+        )
+        return leads, meta
 
     async def review(self, limit: int) -> list[dict[str, Any]]:
         return [views.review_item(x) for x in await self.read("review_queue", {"limit": limit})]
