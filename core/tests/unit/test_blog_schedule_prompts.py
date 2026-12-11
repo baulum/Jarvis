@@ -4,6 +4,7 @@ schedule_update, mit dem Jarvis bestehende Aufgaben inhaltlich ändern kann."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import uuid
 from datetime import UTC, datetime
@@ -150,3 +151,97 @@ async def test_schedule_list_shows_prompt_only_for_prompt_schedules() -> None:
     assert rows[0]["prompt"] == "alt"
     assert "prompt" not in rows[1]
     assert set(rows[0]) == {"id", "name", "cron", "enabled", "next_run", "prompt"}
+
+
+# ------------------------------------------------------------------ schedule_list: lange Prompts
+def _sched(name: str, prompt: str | None, *, enabled: bool = True) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        name=name,
+        cron="0 8 * * *",
+        enabled=enabled,
+        action={"type": "prompt", "prompt": prompt} if prompt is not None else {"type": "tool"},
+        next_run_at=None,
+    )
+
+
+def _list_tool(schedules: list[Any]) -> tuple[Any, ToolContext]:
+    class ListScheduler:
+        async def list(self) -> list[Any]:
+            return schedules
+
+    tool = next(
+        t for t in SystemConnector(SimpleNamespace(scheduler=ListScheduler())).tools() if t.name == "schedule_list"
+    )
+    return tool, ToolContext(principal=Principal(id="owner", role="owner", channel="test"))
+
+
+LONG = "Skript: " + "console.log('x');\n" * 1200  # > 20.000 Zeichen, wie der Apo-HR-Blogprompt mit Skript
+
+
+async def test_long_prompt_does_not_hide_following_schedules() -> None:
+    from jarvis.mcp.server import MAX_RESULT_CHARS
+
+    schedules = [_sched("Apo HR Blogpost Vormittag", LONG)] + [
+        _sched(f"Plan {i}", "kurz " * 30, enabled=i % 2 == 0) for i in range(25)
+    ]
+    schedules.append(_sched("Überwachung Makler-Kampagne", "einmalig prüfen, dann deaktivieren"))
+    tool, ctx = _list_tool(schedules)
+    rows = await tool.handler(ctx, {})
+    assert {r["id"] for r in rows} == {str(s.id) for s in schedules}
+    for r in rows:
+        assert set(r) >= {"id", "name", "cron", "enabled", "next_run"}
+    long_row = next(r for r in rows if r["name"] == "Apo HR Blogpost Vormittag")
+    assert long_row["prompt"].endswith(f"… ({len(LONG)} Zeichen, vollständig per schedule_list mit id abrufbar)")
+    assert len(long_row["prompt"]) < 600
+    assert [r["enabled"] for r in rows] == sorted((r["enabled"] for r in rows), reverse=True)  # aktive zuerst
+    # Die serialisierte Ausgabe passt unter das globale MCP-Limit (dort würde sonst abgeschnitten).
+    payload = json.dumps({"ok": True, "result": rows}, ensure_ascii=False, default=str)
+    assert len(payload) < MAX_RESULT_CHARS
+
+
+async def test_many_schedules_drop_previews_but_keep_every_id() -> None:
+    from jarvis.mcp.server import MAX_RESULT_CHARS
+
+    schedules = [_sched(f"Plan {i}", "x" * 1000) for i in range(45)]
+    tool, ctx = _list_tool(schedules)
+    rows = await tool.handler(ctx, {})
+    assert len(rows) == 45 and all("prompt" not in r and r["prompt_zeichen"] == 1000 for r in rows)
+    assert len(json.dumps(rows, ensure_ascii=False, default=str)) < MAX_RESULT_CHARS
+
+
+async def test_short_prompts_stay_complete() -> None:
+    tool, ctx = _list_tool([_sched("A", "kurze Anweisung"), _sched("B", None)])
+    rows = await tool.handler(ctx, {})
+    assert rows[0]["prompt"] == "kurze Anweisung" and "prompt" not in rows[1]
+
+
+async def test_id_returns_full_prompt_and_chunks_very_long_ones() -> None:
+    medium = "Absatz mit Inhalt.\n" * 300  # ~5.700 Zeichen: passt in einem Stück
+    a, b = _sched("Apo HR Blogpost Vormittag", medium), _sched("Riesig", LONG)
+    tool, ctx = _list_tool([a, b])
+    out = await tool.handler(ctx, {"id": str(a.id)})
+    assert out["prompt"] == medium and out["prompt_zeichen"] == len(medium) and "next_offset" not in out
+    assert out["id"] == str(a.id) and out["name"] == a.name
+    # ID-Anfang reicht, wenn eindeutig
+    assert (await tool.handler(ctx, {"id": str(b.id)[:8]}))["id"] == str(b.id)
+    # sehr lange Anweisung: abschnittsweise, zusammengesetzt exakt der Originaltext
+    parts, offset = [], 0
+    while offset is not None:
+        chunk = await tool.handler(ctx, {"id": str(b.id), "offset": offset})
+        parts.append(chunk["prompt"])
+        offset = chunk["next_offset"]
+    assert "".join(parts) == LONG and len(parts) > 1
+
+
+async def test_id_and_query_errors_and_filter() -> None:
+    a, b = _sched("Apo HR Blogpost", "Blog schreiben"), _sched("Makler-Überwachung", "Lead-Kampagne prüfen")
+    tool, ctx = _list_tool([a, b])
+    with pytest.raises(ToolUserError, match="nicht gefunden"):
+        await tool.handler(ctx, {"id": str(uuid.uuid4())})
+    with pytest.raises(ToolUserError, match="offset"):
+        await tool.handler(ctx, {"id": str(a.id), "offset": 10_000})
+    assert [r["id"] for r in await tool.handler(ctx, {"query": "makler"})] == [str(b.id)]
+    assert [r["id"] for r in await tool.handler(ctx, {"query": "LEAD-KAMPAGNE"})] == [str(b.id)]
+    assert await tool.handler(ctx, {"query": "gibt es nicht"}) == []
+    assert set(tool.parameters["properties"]) == {"id", "query", "offset"}

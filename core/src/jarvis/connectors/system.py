@@ -167,18 +167,14 @@ class SystemConnector(Connector):
             return {"id": str(sched.id), "next_run": sched.next_run_at.isoformat() if sched.next_run_at else None}
 
         async def schedule_list(ctx: ToolContext, a: dict[str, Any]) -> Any:
-            return [
-                {
-                    "id": str(s.id),
-                    "name": s.name,
-                    "cron": s.cron,
-                    "enabled": s.enabled,
-                    "next_run": s.next_run_at.isoformat() if s.next_run_at else None,
-                    # Prompt-Zeitpläne zeigen ihre Anweisung, damit sie sich gezielt ändern lässt (schedule_update).
-                    **({"prompt": s.action.get("prompt")} if (s.action or {}).get("type") == "prompt" else {}),
-                }
-                for s in await st.scheduler.list()
-            ]
+            schedules = await st.scheduler.list()
+            if a.get("id"):
+                return _schedule_detail(_find_schedule(schedules, str(a["id"])), int(a.get("offset") or 0))
+            if query := str(a.get("query") or "").strip().lower():
+                schedules = [
+                    s for s in schedules if query in (s.name or "").lower() or query in (_prompt_of(s) or "").lower()
+                ]
+            return _schedule_overview(schedules)
 
         async def schedule_update(ctx: ToolContext, a: dict[str, Any]) -> Any:
             changes = {k: a[k] for k in ("name", "cron", "prompt", "enabled") if a.get(k) is not None}
@@ -385,8 +381,18 @@ class SystemConnector(Connector):
             ),
             ToolSpec(
                 "schedule_list",
-                "Listet geplante Aufgaben (bei Prompt-Aufgaben samt Anweisung).",
-                _obj({}, []),
+                "Listet ALLE geplanten Aufgaben mit id, name, cron, enabled und next_run (aktive zuerst). "
+                "Lange Anweisungen (prompt) erscheinen in der Liste nur gekürzt. id = vollständige Anweisung "
+                "eines einzelnen Zeitplans (sehr lange Anweisungen abschnittsweise: offset = next_offset der "
+                "vorigen Antwort); query = nur Zeitpläne, deren Name oder Anweisung den Text enthält.",
+                _obj(
+                    {
+                        "id": {"type": "string", "description": "Zeitplan-ID (oder eindeutiger Anfang davon)"},
+                        "query": {"type": "string", "description": "Filter auf Name/Anweisung (ohne Groß/klein)"},
+                        "offset": {"type": "integer", "minimum": 0, "description": "Nur mit id: Startzeichen"},
+                    },
+                    [],
+                ),
                 schedule_list,
                 "read",
                 "system",
@@ -436,6 +442,85 @@ class SystemConnector(Connector):
 def _summarize_schedule_update(a: dict[str, Any]) -> str:
     fields = ", ".join(k for k in ("name", "cron", "prompt", "enabled") if a.get(k) is not None)
     return f"Zeitplan {a.get('id', '?')} ändern ({fields or 'nichts'})"
+
+
+# schedule_list: The MCP server cuts every tool result at 12,000 characters (mcp/server.py). One very long
+# prompt must never push the following schedules (and their IDs) out of the overview, so prompts are
+# shortened per entry and the list keeps within its own budget; the full prompt comes via id.
+SCHEDULE_PREVIEW_CHARS = 400
+SCHEDULE_PREVIEW_MIN = 60  # below this, a preview says nothing; then only the length is shown
+SCHEDULE_LIST_BUDGET = 9000  # characters for the overview, safely below the MCP limit incl. JSON escaping
+SCHEDULE_ROW_CHARS = 220  # rough size of a row without prompt
+SCHEDULE_DETAIL_CHUNK = 8000  # prompt characters per id request (JSON escaping makes the payload larger)
+
+
+def _prompt_of(s: Any) -> str | None:
+    action = s.action or {}
+    return str(action.get("prompt") or "") if action.get("type") == "prompt" else None
+
+
+def _schedule_row(s: Any) -> dict[str, Any]:
+    return {
+        "id": str(s.id),
+        "name": s.name,
+        "cron": s.cron,
+        "enabled": s.enabled,
+        "next_run": s.next_run_at.isoformat() if s.next_run_at else None,
+    }
+
+
+def _schedule_overview(schedules: list[Any]) -> list[dict[str, Any]]:
+    """All schedules, active first; prompts shortened so that every entry stays visible."""
+    ordered = sorted(schedules, key=lambda s: not s.enabled)  # stable: otherwise in creation order
+    with_prompt = sum(1 for s in ordered if _prompt_of(s) is not None)
+    budget = max(0, SCHEDULE_LIST_BUDGET - SCHEDULE_ROW_CHARS * len(ordered))
+    limit = min(SCHEDULE_PREVIEW_CHARS, budget // with_prompt) if with_prompt else 0
+    rows = []
+    for s in ordered:
+        row = _schedule_row(s)
+        prompt = _prompt_of(s)
+        if prompt is not None:
+            if len(prompt) <= limit:
+                row["prompt"] = prompt
+            elif limit >= SCHEDULE_PREVIEW_MIN:
+                row["prompt"] = (
+                    prompt[:limit].rstrip()
+                    + f"… ({len(prompt)} Zeichen, vollständig per schedule_list mit id abrufbar)"
+                )
+            else:
+                row["prompt_zeichen"] = len(prompt)  # too many schedules for previews: read via id
+        rows.append(row)
+    return rows
+
+
+def _find_schedule(schedules: list[Any], wanted: str) -> Any:
+    wanted = wanted.strip().lower()
+    exact = [s for s in schedules if str(s.id).lower() == wanted]
+    if exact:
+        return exact[0]
+    matches = [s for s in schedules if len(wanted) >= 4 and str(s.id).lower().startswith(wanted)]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise ToolUserError("ID-Anfang ist nicht eindeutig: " + ", ".join(str(s.id) for s in matches))
+    raise ToolUserError("Zeitplan nicht gefunden")
+
+
+def _schedule_detail(s: Any, offset: int) -> dict[str, Any]:
+    """One schedule with its full prompt; very long prompts in chunks (offset/next_offset)."""
+    row: dict[str, Any] = {**_schedule_row(s), "action_type": (s.action or {}).get("type")}
+    prompt = _prompt_of(s)
+    if prompt is None:
+        return row
+    if offset < 0 or (offset and offset >= len(prompt)):
+        raise ToolUserError(f"offset außerhalb der Anweisung (Länge {len(prompt)})")
+    end = offset + SCHEDULE_DETAIL_CHUNK
+    row["prompt"] = prompt[offset:end]
+    row["prompt_zeichen"] = len(prompt)
+    if offset or end < len(prompt):
+        row["offset"] = offset
+        row["next_offset"] = end if end < len(prompt) else None
+    return row
 
 
 def _uuid(value: str) -> uuid.UUID:
