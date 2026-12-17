@@ -128,6 +128,7 @@ class FakeSession:
         self.polls = 0
         self.closed = False
         self.mobile = False
+        self.story = False
         self.values: dict[str, str] = {}  # what fill() put into a field (read back by input_value)
         web.sessions.append(self)
 
@@ -241,6 +242,10 @@ class FakeSession:
     async def wheel(self, selector: str, dy: int) -> None:
         return None
 
+    async def box(self, selector: str) -> dict[str, float] | None:
+        w, h = (360, 640) if self.story else ((390, 844) if self.mobile else (1440, 900))
+        return {"x": 0.0, "y": 0.0, "width": float(w), "height": float(h), "vw": w, "vh": h}
+
     async def close(self) -> None:
         self.closed = True
 
@@ -253,7 +258,9 @@ class FakeRunner:
     async def available(self) -> tuple[bool, str]:
         return (True, "") if self.web.runner_ok else (False, "Kein Browser (simuliert)")
 
-    async def open(self, storage_state: dict[str, Any] | None, *, headless: bool, mobile: bool = False) -> FakeSession:
+    async def open(
+        self, storage_state: dict[str, Any] | None, *, headless: bool, mobile: bool = False, story: bool = False
+    ) -> FakeSession:
         pf = self.account["platform"]
         if storage_state is None:
             return FakeSession(self.web, pf, "login", None, headless)
@@ -261,6 +268,7 @@ class FakeRunner:
         behavior = plan.pop(0) if plan else "ok"
         session = FakeSession(self.web, pf, behavior, storage_state, headless)
         session.mobile = mobile
+        session.story = story
         return session
 
     async def stage_video(self, path: Path) -> str:

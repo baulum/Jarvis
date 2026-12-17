@@ -18,14 +18,18 @@ changes it often. A missing element names the step, the selectors and the page i
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import random
 import re
 from collections.abc import Sequence
+from datetime import date
+from pathlib import Path
 from typing import Any
 
 from jarvis.uptik.adapters.base import StageFn
 from jarvis.uptik.adapters.instagram import CAPTION, NEXT, NOT_NOW, SHARE, InstagramReelsAdapter
+from jarvis.uptik.images import preview_diff, same_ratio
 from jarvis.uptik.model import (
     IMAGE_MEDIA,
     ForbiddenClickError,
@@ -130,6 +134,8 @@ HIGHLIGHT_ITEMS = (
     'main li:has(img[alt*="highlight" i])',
     'main li:has(img[alt*="Highlight" i])',
     'main [role="menuitem"]:has(canvas)',
+    'main ul:has(svg[aria-label="Plus icon"]) li',  # the tray with the „New“ entry (live 2026-12-17)
+    'main ul:has(svg[aria-label="Plus-Symbol"]) li',
 )
 NOT_FOUND = (
     'text="Sorry, this page isn\'t available."',
@@ -211,6 +217,14 @@ STORY_SHARE = (
 )
 # The chosen picture is on screen (the share pill can show before the preview has loaded).
 STORY_PREVIEW = ('img[src^="blob:"]', 'img[src^="data:"]', "canvas", "video")
+# The editor surface the picture is drawn on. Live 2026-12-17: a <canvas> exactly the size of the viewport that draws
+# the picture *cover*-fitted – whatever does not fit the surface's aspect ratio is cut off at the sides (or top and
+# bottom). Measured before every share; see ``check_story_fit``.
+STORY_SURFACE = ("canvas", 'img[src^="blob:"]', 'img[src^="data:"]', "video")
+STORY_SURFACE_MIN = 50  # px – smaller matches are icons, not the editor
+# Mean grey difference (0…1) between the preview and the picture shown whole. Calibrated live 2026-12-17 on the
+# editor: whole picture 0.00003, the same picture cover-cropped on a 390×844 screen 0.089.
+PREVIEW_MAX_DIFF = 0.03
 STORY_DONE = (
     'text="Your story has been shared."',
     'text="Added to your story"',
@@ -229,16 +243,36 @@ NEW_HIGHLIGHT = (
     'main [role="menuitem"]:has-text("New")',
     'main [role="menuitem"]:has-text("Neu")',
 )
+# Live 2026-12-17 (desktop): „New Highlight“ → name field (no placeholder; name="highlightName",
+# aria-label="Highlight Name") → „Next“ → „Stories“: a grid of story tiles, newest first, with *all* archived stories
+# below today's → „Next“ → „Select Cover“ (only the chosen stories, no upload) → „Done“.
 HIGHLIGHT_NAME = (
-    'div[role="dialog"] input[placeholder="Highlight name"]',
+    'div[role="dialog"] input[name="highlightName"]',
+    'div[role="dialog"] input[aria-label="Highlight Name" i]',
+    'div[role="dialog"] input[aria-label*="Highlight" i]',
     'div[role="dialog"] input[placeholder*="Highlight" i]',
+    'div[role="dialog"] input[aria-label*="Name" i]',
     'div[role="dialog"] input[placeholder*="Name" i]',
     'div[role="dialog"] input[type="text"]',
 )
-STORY_PICK = (
+# A story tile: role=button whose first child shows the story as background image. The first tile of each day carries
+# a date badge („17 Dec 2026“, the year only at the top and where it changes; German „17. Dez.“), later tiles of the
+# same day carry none. A chosen tile shows a check mark (svg „Check“).
+STORY_TILE = 'div[role="dialog"] div[role="button"]:has(> div[style*="background-image"])'
+STORY_TILES = (
+    STORY_TILE,
     'div[role="dialog"] [role="checkbox"]',
-    'div[role="dialog"] input[type="checkbox"]',
     'div[role="dialog"] div[role="button"]:has(img)',
+)
+STORY_PICK = STORY_TILES  # older name
+CHECK_LABELS = ("Check", "Häkchen", "Ausgewählt", "Selected")
+PICK_TAG = "hl-pick"
+COVER_STEP = (
+    'div[role="dialog"] h2:text-is("Select Cover")',
+    'div[role="dialog"] h2:text-is("Titelbild auswählen")',
+    'div[role="dialog"] h2:text-is("Cover auswählen")',
+    'div[role="dialog"] img[alt="Cover photo for highlight"]',
+    'div[role="dialog"] img[alt*="Titelbild" i]',
 )
 COVER_FILE_INPUT = ('div[role="dialog"] input[type="file"][accept*="image"]', 'div[role="dialog"] input[type="file"]')
 COVER_EDIT = (
@@ -248,12 +282,18 @@ COVER_EDIT = (
     'div[role="dialog"] div[role="button"]:has-text("Edit cover")',
 )
 DIALOG_DONE = (
+    'div[role="dialog"] div[role="button"]:text-is("Done")',
+    'div[role="dialog"] div[role="button"]:text-is("Fertig")',
     'div[role="dialog"] button:has-text("Done")',
     'div[role="dialog"] button:has-text("Fertig")',
     'div[role="dialog"] div[role="button"]:has-text("Done")',
     'div[role="dialog"] div[role="button"]:has-text("Fertig")',
 )
 HIGHLIGHT_NAME_MAX = 15
+_MONTHS = {
+    "jan": 1, "feb": 2, "mar": 3, "mär": 3, "mae": 3, "apr": 4, "may": 5, "mai": 5, "jun": 6, "jul": 7, "aug": 8,
+    "sep": 9, "oct": 10, "okt": 10, "nov": 11, "dec": 12, "dez": 12,
+}  # fmt: skip
 
 # ---------------------------------------------------------------------------------------------- profile edit
 NAME_INPUT = (
@@ -338,6 +378,15 @@ def shortcode(url: str) -> str | None:
 def handle_from_href(href: str | None) -> str | None:
     h = (href or "").strip("/").split("/")[0] if href and href.startswith("/") else ""
     return h if HANDLE_RE.match(h) and h not in ("accounts", "explore", "direct", "reels", "p", "reel") else None
+
+
+class CropDetectedError(PermanentError):
+    """The story preview would not show the whole picture – stopped before „Share“, nothing was shared. ``details``
+    carries what was measured (``surface`` = editor size in CSS px, ``image`` = picture size, ``preview_diff``)."""
+
+    def __init__(self, message: str, *, code: str = "crop_detected", details: dict[str, Any] | None = None) -> None:
+        super().__init__(message, code=code)
+        self.details: dict[str, Any] = details or {}
 
 
 class InstagramAdapter(InstagramReelsAdapter):
@@ -758,7 +807,19 @@ class InstagramAdapter(InstagramReelsAdapter):
         return {"status": "archived", "url": url, "verified": verified}
 
     # ------------------------------------------------------------------ story (mobile view)
-    async def publish_story(self, s: BrowserSession, path: str, tr: StepTrace) -> dict[str, Any]:
+    async def publish_story(
+        self,
+        s: BrowserSession,
+        path: str,
+        tr: StepTrace,
+        *,
+        size: tuple[int, int] | None = None,
+        source: str | None = None,
+    ) -> dict[str, Any]:
+        """Story from ``path`` (as the browser sees it). ``size`` is the picture's width × height, ``source`` the same
+        file on the Core host (for the screenshot comparison; None on Sir's computer, which sends no screenshots).
+        Before „Share story“ the preview is measured (``check_story_fit``) – a picture that would be cut is never
+        shared."""
         await self.open_page(s, self.upload_url)
         await tr.step("Startseite (mobil)")
         chosen = False
@@ -792,6 +853,7 @@ class InstagramAdapter(InstagramReelsAdapter):
         await tr.step("Story-Bild gewählt")
         share = await self.need(s, STORY_SHARE, "„Story teilen“ (Share story)", 60_000)
         await self.check_target(s, share, "Story teilen")
+        fit = await self.check_story_fit(s, tr, size, source)
         await tr.step("vor dem Teilen")
         await self.mouse_click(s, share, "Story teilen")
         how = await self.story_confirmed(s, share, 90_000)
@@ -802,7 +864,85 @@ class InstagramAdapter(InstagramReelsAdapter):
                 "Profil prüfen, bevor erneut geteilt wird",
                 code="unconfirmed",
             )
-        return {"status": "published", "confirmed_by": how}
+        return {"status": "published", "confirmed_by": how, "fit": fit}
+
+    async def story_surface(self, s: BrowserSession) -> dict[str, Any] | None:
+        """Box of the editor surface (``STORY_SURFACE``, first one big enough) plus the viewport; None if not
+        measurable (no surface, or an older Device Agent without the ``box`` operation)."""
+        for sel in STORY_SURFACE:
+            try:
+                box = await s.box(sel)
+            except (ManualReviewError, ForbiddenClickError):
+                raise
+            except Exception:
+                box = None
+            if box and min(float(box.get("width") or 0), float(box.get("height") or 0)) >= STORY_SURFACE_MIN:
+                return {**box, "selector": sel}
+        return None
+
+    async def check_story_fit(
+        self, s: BrowserSession, tr: StepTrace, size: tuple[int, int] | None, source: str | None
+    ) -> dict[str, Any]:
+        """Stop before sharing unless the preview shows the whole picture (``CropDetectedError``, nothing shared):
+
+        1. the editor surface lies completely on the screen,
+        2. its aspect ratio equals the picture's (the editor fits *cover* – any difference is cut off),
+        3. where a screenshot exists (Core browser): the preview matches the picture shown whole
+           (``preview_diff`` ≤ ``PREVIEW_MAX_DIFF``; one more look after a pause, the canvas may still be drawing).
+        """
+        box = await self.story_surface(s)
+        if box is None:
+            raise CropDetectedError(
+                f"{self.label}: Die Story-Vorschau ließ sich nicht vermessen (keine Editor-Fläche gefunden oder der "
+                "Jarvis Device Agent ist zu alt) – nicht geteilt, damit nichts beschnitten erscheint",
+                code="crop_unverified",
+            )
+        w, h = float(box["width"]), float(box["height"])
+        vw, vh = box.get("vw"), box.get("vh")
+        details: dict[str, Any] = {"surface": [round(w), round(h)], "viewport": [vw, vh]}
+        if size:
+            details["image"] = [int(size[0]), int(size[1])]
+        x, y = float(box.get("x") or 0), float(box.get("y") or 0)
+        if vw and vh and (x < -1 or y < -1 or x + w > float(vw) + 1 or y + h > float(vh) + 1):
+            raise CropDetectedError(
+                f"{self.label}: Die Story-Vorschau ragt über den Bildschirm hinaus ({round(w)}×{round(h)} bei "
+                f"{vw}×{vh}) – nicht geteilt",
+                details=details,
+            )
+        if size and not same_ratio(w / h, size[0] / size[1]):
+            raise CropDetectedError(
+                f"{self.label}: Der Story-Editor ({round(w)}×{round(h)}) hat ein anderes Seitenverhältnis als das Bild "
+                f"({size[0]}×{size[1]}) und würde es beschneiden – nicht geteilt",
+                details=details,
+            )
+        diff = await self.preview_check(s, tr, source, box)
+        if diff is not None:
+            details["preview_diff"] = round(diff, 4)
+            if diff > PREVIEW_MAX_DIFF:
+                raise CropDetectedError(
+                    f"{self.label}: Die Story-Vorschau zeigt nicht das ganze Bild (Abweichung {diff:.3f}, erlaubt "
+                    f"{PREVIEW_MAX_DIFF}) – nicht geteilt",
+                    details=details,
+                )
+        return details
+
+    async def preview_check(
+        self, s: BrowserSession, tr: StepTrace, source: str | None, box: dict[str, Any]
+    ) -> float | None:
+        """Screenshot of the preview against the picture; None where there is no screenshot or source."""
+        if not source or not Path(source).is_file():
+            return None
+        diff: float | None = None
+        for attempt in range(2):
+            await self.pause(s, 1_500 if attempt == 0 else 3_000)
+            await tr.step("Vorschau-Prüfung")
+            shot = tr.steps[-1].get("screenshot") if tr.steps else None
+            if not shot or not Path(shot).is_file():
+                return None
+            diff = await asyncio.to_thread(preview_diff, Path(shot), Path(source), box)
+            if diff is None or diff <= PREVIEW_MAX_DIFF:
+                return diff
+        return diff
 
     async def story_confirmed(self, s: BrowserSession, share: str, timeout_ms: int) -> str:
         """How the story was confirmed: "message" (Instagram's toast) or "redirect" (the editor closed and the page
@@ -828,13 +968,21 @@ class InstagramAdapter(InstagramReelsAdapter):
         handle: str,
         name: str,
         story_count: int,
+        skip_newest: int = 0,
         cover_path: str | None = None,
         cover_story_index: int | None = None,
+        today: date | None = None,
     ) -> dict[str, Any]:
-        """Profile → „Neu“ → name → the ``story_count`` newest stories → cover → „Fertig“. Anything the web view
-        does not offer stops *before* „Fertig“ (nothing is created)."""
+        """Profile → „New“ → name → ``story_count`` of today's stories from position ``skip_newest + 1`` → cover →
+        „Done“ → the name must show in the profile.
+
+        Old (archived) stories are never chosen: before going on, exactly ``story_count`` tiles must be chosen and all
+        of them dated ``today``; anything else stops *before* „Done“ (nothing is created). An own cover image is
+        uploaded where the dialog offers it; where not (the desktop web, 2026-12), the highlight is still created and
+        ``cover`` says ``not_supported``."""
         if not handle:
             raise PermanentError(f"{self.label}: Profilname unbekannt – Highlight nicht anlegbar")
+        today = today or date.today()
         await self.open_page(s, self.profile_page(handle))
         await tr.step("Profil")
         new = await self.first(s, NEW_HIGHLIGHT, 8_000)
@@ -844,79 +992,176 @@ class InstagramAdapter(InstagramReelsAdapter):
         await self.pause(s, 1_500)
         await self.guard(s)
         await tr.step("Dialog Neues Highlight")
-        named = picked = False
-        for _ in range(4):
+        named = False
+        picked: dict[str, Any] | None = None
+        for _ in range(5):
+            if await self.first(s, COVER_STEP, 1_000):
+                break
             if not named:
                 field = await self.first(s, HIGHLIGHT_NAME, 3_000)
                 if field:
                     await self.safe_type(s, field, name, "Highlight-Name")
                     named = True
                     await tr.step("Name")
-            if not picked and await self.first(s, STORY_PICK, 3_000):
-                await self.pick(s, story_count, "Story")
-                picked = True
-                await tr.step(f"{story_count} Story/Storys gewählt")
-            if named and picked:
+            if picked is None:
+                tile = await self.first(s, STORY_TILES, 3_000)
+                if tile:
+                    picked = await self.pick_today(s, tile, story_count, skip_newest, today)
+                    await tr.step(f"{story_count} Story/Storys von heute gewählt")
+            nxt = await self.first(s, NEXT, 5_000)
+            if nxt is None:
                 break
-            nxt = await self.need(s, NEXT, "Weiter (Highlight)")
+            if (await s.attr(nxt, "aria-disabled") or "").lower() == "true":
+                await self.pause(s, 1_500)  # the dialog may still be taking the name in
+                if (await s.attr(nxt, "aria-disabled") or "").lower() == "true":
+                    break
             await self.safe_click(s, nxt, "Weiter")
-            await self.pause(s, 1_200)
-            await self.guard(s)
-        if not (named and picked):
-            await s.press("Escape")
-            raise await self.step_error(s, "Highlight-Dialog ohne Namensfeld oder Story-Auswahl", HIGHLIGHT_NAME)
-        btn = await self.need(s, (*DIALOG_DONE, *NEXT), "Weiter/Fertig (Highlight)")
-        if btn in NEXT:
-            await self.safe_click(s, btn, "Weiter")
-            await self.pause(s, 1_200)
-            await self.guard(s)
-            await tr.step("Cover-Schritt")
-        if cover_path:
-            inp = await self.first(s, COVER_FILE_INPUT, 3_000)
-            if inp is not None:
-                await s.upload_files(inp, [cover_path])
-            else:
-                edit = await self.first(s, COVER_EDIT, 3_000)
-                ok = False
-                if edit is not None:
-                    await self.check_target(s, edit, "Cover bearbeiten")
-                    ok = await s.choose_files(edit, [cover_path])
-                if not ok:
-                    await s.press("Escape")
-                    raise NotSupportedError(
-                        f"{self.label}: Ein eigenes Cover-Bild lässt sich im Web nicht hochladen (kein Upload im "
-                        "Cover-Schritt) – nichts angelegt; ohne cover_image wird eine der Storys Cover"
-                    )
             await self.pause(s, 2_000)
-            await tr.step("Cover hochgeladen")
-        elif cover_story_index and cover_story_index > 1:
-            await self.pick(s, cover_story_index, "Cover", only_last=True)
-            await tr.step(f"Cover = Story {cover_story_index}")
-        for _ in range(2):  # a cover upload can have its own „Fertig“ before the final one
-            done = await self.first(s, DIALOG_DONE, 15_000)
+            await self.guard(s)
+            if named and picked is not None:
+                break
+        if not (named and picked is not None):
+            await s.press("Escape")
+            raise await self.step_error(
+                s, "Highlight-Dialog ohne Namensfeld oder Story-Auswahl", (*HIGHLIGHT_NAME, *STORY_TILES)
+            )
+        await tr.step("Cover-Schritt")
+        await self.check_cover_step(s, story_count)
+        cover = await self.choose_cover(s, cover_path, cover_story_index, story_count)
+        await tr.step(f"Cover: {cover['cover']}")
+        clicked = False
+        for _ in range(2):  # a cover upload can have its own „Done“ before the final one
+            done = await self.first(s, DIALOG_DONE, 10_000 if not clicked else 3_000)
             if done is None:
                 break
             await self.safe_click(s, done, "Fertig")
-            await self.pause(s, 2_000)
+            clicked = True
+            await self.pause(s, 2_500)
             await self.guard(s)
-        await tr.step("Fertig")
-        names = await self.highlight_names(s, handle)
-        await tr.step("Profil nachher")
-        return {"status": "created", "name": name, "stories": story_count, "verified": name in names if names else None}
-
-    async def pick(self, s: BrowserSession, n: int, what: str, *, only_last: bool = False) -> None:
-        base = await self.need(s, STORY_PICK, f"{what}-Auswahl")
-        have = await s.count(base)
-        if have < n:
+        if not clicked:
             await s.press("Escape")
-            raise PermanentError(f"{self.label}: nur {have} {what}s zur Auswahl, {n} verlangt – nichts angelegt")
-        for i in range(n - 1 if only_last else 0, n):
-            await self.safe_click(s, f"{base} >> nth={i}", f"{what} {i + 1}")
-            await self.pause(s, 500)
+            raise await self.step_error(s, "„Fertig“ (Done) im Highlight-Dialog nicht gefunden", DIALOG_DONE)
+        await tr.step("Fertig")
+        names: list[str] = []
+        for attempt in range(3):
+            if attempt:
+                await self.pause(s, 4_000)
+            names = await self.highlight_names(s, handle)
+            if name in names:
+                break
+        await tr.step("Profil nachher")
+        if name not in names:
+            raise PermanentError(
+                f"{self.label}: Highlight „{name}“ nach „Fertig“ nicht im Profil gefunden (sichtbar: "
+                f"{', '.join(names) or 'keine'}) – bitte im Profil prüfen, bevor es erneut angelegt wird",
+                code="unverified",
+            )
+        return {
+            "status": "created",
+            "name": name,
+            "stories": picked["selected"],
+            "skip_newest": skip_newest,
+            "positions": picked["positions"],
+            "today_available": picked["today_available"],
+            **cover,
+            "verified": True,
+        }
+
+    async def pick_today(self, s: BrowserSession, tile: str, count: int, skip: int, today: date) -> dict[str, Any]:
+        """Choose tiles ``skip … skip+count-1`` (0 = newest) – only if all of them are from ``today`` – and check that
+        exactly those ``count`` tiles are chosen afterwards. Any doubt stops the dialog without saving."""
+        texts = await s.texts(tile)
+        n = min(await s.count(tile), len(texts))
+        newest = parse_story_date(texts[0], today) if n else None
+        if newest != today:
+            await s.press("Escape")
+            seen = " ".join((texts[0] if texts else "").split()) or "kein Datum"
+            raise PermanentError(
+                f"{self.label}: Keine Story von heute in der Auswahl (neueste: {seen}) – ältere Archiv-Storys werden "
+                "nie gewählt; nichts angelegt",
+                code="no_stories_today",
+            )
+        today_n = 1
+        while today_n < n and not texts[today_n].strip():
+            today_n += 1  # tiles without a badge belong to the day of the badge before them
+        if skip + count > today_n:
+            await s.press("Escape")
+            raise PermanentError(
+                f"{self.label}: nur {today_n} Story/Storys von heute zur Auswahl, verlangt {count} ab Position "
+                f"{skip + 1} – nichts angelegt",
+                code="not_enough_stories",
+            )
+        positions = list(range(skip, skip + count))
+        tagged = 0
+        try:
+            for i in positions:
+                tagged = int(await s.tag(f"{tile} >> nth={i}", PICK_TAG))
+        except (ManualReviewError, ForbiddenClickError):
+            raise
+        except Exception:
+            tagged = 0  # older Device Agent without "tag": only the total is checked
+        for i in positions:
+            await self.safe_click(s, f"{tile} >> nth={i}", f"Story {i + 1}")
+            await self.pause(s, 600)
+        await self.guard(s)
+        selected = await s.count(selected_selector(tile))
+        mine = await s.count(selected_selector(f'[data-uptik="{PICK_TAG}"]')) if tagged == count else count
+        if selected != count or mine != count:
+            await s.press("Escape")
+            raise PermanentError(
+                f"{self.label}: Nach der Auswahl sind {selected} Storys markiert ({mine} der gewünschten), verlangt "
+                f"{count} von heute – nichts angelegt",
+                code="selection_mismatch",
+            )
+        return {"selected": count, "positions": [i + 1 for i in positions], "today_available": today_n}
+
+    async def check_cover_step(self, s: BrowserSession, count: int) -> None:
+        """The cover step lists the chosen stories – a different number means the selection did not hold."""
+        if not await self.first(s, COVER_STEP, 3_000):
+            return
+        n = await s.count(STORY_TILE)
+        if n and n != count:
+            await s.press("Escape")
+            raise PermanentError(
+                f"{self.label}: Im Cover-Schritt stehen {n} Storys statt {count} – nichts angelegt",
+                code="selection_mismatch",
+            )
+
+    async def choose_cover(
+        self, s: BrowserSession, cover_path: str | None, cover_story_index: int | None, count: int
+    ) -> dict[str, Any]:
+        if cover_path:
+            inp = await self.first(s, COVER_FILE_INPUT, 2_000)
+            if inp is not None:
+                await s.upload_files(inp, [cover_path])
+                await self.pause(s, 2_000)
+                return {"cover": "uploaded"}
+            edit = await self.first(s, COVER_EDIT, 2_000)
+            if edit is not None:
+                await self.check_target(s, edit, "Cover bearbeiten")
+                if await s.choose_files(edit, [cover_path]):
+                    await self.pause(s, 2_000)
+                    return {"cover": "uploaded"}
+            return {
+                "cover": "not_supported",
+                "cover_note": "Instagram im Web bietet beim Highlight kein eigenes Cover-Bild an (nur eine der Storys) "
+                "– Highlight mit der ersten gewählten Story als Cover angelegt; eigenes Cover in der App setzen",
+            }
+        if cover_story_index and cover_story_index > 1:
+            tile = await self.first(s, STORY_TILES, 3_000)
+            if tile is None or await s.count(tile) < cover_story_index:
+                return {"cover": "not_supported", "cover_note": f"Story {cover_story_index} im Cover-Schritt nicht da"}
+            await self.safe_click(s, f"{tile} >> nth={cover_story_index - 1}", f"Cover = Story {cover_story_index}")
+            await self.pause(s, 800)
+            return {"cover": f"story_{cover_story_index}"}
+        return {"cover": "story_1"}
 
     async def highlight_names(self, s: BrowserSession, handle: str) -> list[str]:
         await self.open_page(s, self.profile_page(handle))
         await self.pause(s, 1_500)
+        return await self.read_highlight_names(s)
+
+    async def read_highlight_names(self, s: BrowserSession) -> list[str]:
         out: list[str] = []
         for sel in HIGHLIGHT_ITEMS:
             for t in await s.texts(sel):
@@ -1022,14 +1267,7 @@ class InstagramAdapter(InstagramReelsAdapter):
         )
         header = await s.text("header")
         grid = await self.grid(s)
-        highlights: list[str] = []
-        for sel in HIGHLIGHT_ITEMS:
-            for t in await s.texts(sel):
-                hl = t.strip().splitlines()[0].strip() if t.strip() else ""
-                if hl and hl not in ("New", "Neu") and hl not in highlights:
-                    highlights.append(hl)
-            if highlights:
-                break
+        highlights = await self.read_highlight_names(s)
         link_sel = 'header a[href*="l.instagram.com"]'
         link_text = await s.text(link_sel) if await s.exists(link_sel) else ""
         await self.open_page(s, EDIT_URL, dismiss=False)
@@ -1064,6 +1302,30 @@ class InstagramAdapter(InstagramReelsAdapter):
         for sel in selectors:
             if await s.exists(sel):
                 return await s.input_value(sel)
+        return None
+
+
+def selected_selector(tile: str) -> str:
+    """Chosen tiles among ``tile``: a check mark inside, or a checked checkbox."""
+    marks = [f'{tile}:has(svg[aria-label="{label}" i])' for label in CHECK_LABELS]
+    return ", ".join([*marks, f'{tile}[aria-checked="true"]'])
+
+
+def parse_story_date(text: str, today: date) -> date | None:
+    """The date badge of a story tile („17\nDec\n2026“, „9\nOct“, „17.\nDez.“) – without a year it is the
+    current one; None for an empty or unreadable badge."""
+    nums = re.findall(r"\d+", text or "")
+    words = re.findall(r"[A-Za-zÄÖÜäöü]+", text or "")
+    if not nums or not words:
+        return None
+    month = _MONTHS.get(words[0][:3].lower())
+    day = int(nums[0])
+    years = [int(x) for x in nums[1:] if len(x) == 4]
+    if month is None or not 1 <= day <= 31:
+        return None
+    try:
+        return date(years[0] if years else today.year, month, day)
+    except ValueError:
         return None
 
 

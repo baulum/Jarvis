@@ -144,3 +144,88 @@ def combined_sha256(images: list[ImageInfo]) -> str:
     for i in images:
         h.update(i.sha256.encode())
     return h.hexdigest()
+
+
+# --------------------------------------------------------------------------------------------- story fit (never crop)
+RATIO_EXACT = 0.003  # 0.3 % – below this two aspect ratios count as equal (1 px on a 1080×1920 story)
+
+
+def same_ratio(a: float, b: float, tolerance: float = RATIO_EXACT) -> bool:
+    return a > 0 and b > 0 and abs(a / b - 1) <= tolerance
+
+
+def edge_color(im: Any) -> tuple[int, int, int]:
+    """The background an image would continue with: the per-channel median of its outermost pixel ring (1 % of the
+    shorter side, at least 2 px). For PJE's dark stories that is the near-black #0f0f0f-like tone."""
+    rgb = im.convert("RGB")
+    w, h = rgb.size
+    k = max(2, min(w, h) // 100)
+    strips = [(0, 0, w, k), (0, h - k, w, h), (0, k, k, h - k), (w - k, k, w, h - k)]
+    raw = b"".join(rgb.crop(box).tobytes() for box in strips if box[2] > box[0] and box[3] > box[1])
+    if not raw:
+        return (0, 0, 0)
+    mid = len(raw) // 3 // 2
+    return (sorted(raw[0::3])[mid], sorted(raw[1::3])[mid], sorted(raw[2::3])[mid])
+
+
+def pad_to_ratio(src: Path, ratio: float, dest: Path) -> dict[str, Any] | None:
+    """Write ``src`` to ``dest`` (PNG) padded – never cropped – to ``width/height == ratio``, the padding in the image's
+    edge colour, the image centred. None (nothing written) if the image already has that ratio."""
+    from PIL import Image
+
+    with Image.open(src) as im:
+        im.load()
+        w, h = im.size
+        if same_ratio(w / h, ratio):
+            return None
+        if w / h > ratio:  # too wide for the surface: bars above and below
+            nw, nh = w, round(w / ratio)
+        else:  # too tall: bars left and right
+            nw, nh = round(h * ratio), h
+        color = edge_color(im)
+        canvas = Image.new("RGB", (nw, nh), color)
+        left, top = (nw - w) // 2, (nh - h) // 2
+        canvas.paste(im.convert("RGB"), (left, top))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        canvas.save(dest, format="PNG")
+    return {
+        "path": str(dest),
+        "width": nw,
+        "height": nh,
+        "source": [w, h],
+        "pad": [left, top, nw - w - left, nh - h - top],
+        "color": "#{:02x}{:02x}{:02x}".format(*color),
+    }
+
+
+PREVIEW_GRID = (54, 96)  # comparison size (9:16); coarse on purpose – font rendering and scaling do not matter
+PREVIEW_BAND = (0.12, 0.86)  # rows compared: below the editor's toolbar, above its „Share story“ pill
+
+
+def preview_diff(screenshot: Path, image: Path, box: dict[str, Any] | None = None) -> float | None:
+    """How far the editor's preview (``screenshot``, the part inside ``box`` – CSS pixels plus ``vw`` for the scale)
+    is from ``image`` shown whole: mean absolute grey difference 0…1 over the middle band. A preview that cuts the
+    image (zoomed, cropped at the sides) is shifted and scaled against it and scores high; None if not readable."""
+    from PIL import Image
+
+    try:
+        with Image.open(screenshot) as shot, Image.open(image) as src:
+            shot_g = shot.convert("L")
+            if box and box.get("vw"):
+                scale = shot_g.size[0] / float(box["vw"])
+                crop = (
+                    max(0, round(float(box["x"]) * scale)),
+                    max(0, round(float(box["y"]) * scale)),
+                    min(shot_g.size[0], round((float(box["x"]) + float(box["width"])) * scale)),
+                    min(shot_g.size[1], round((float(box["y"]) + float(box["height"])) * scale)),
+                )
+                if crop[2] - crop[0] > 10 and crop[3] - crop[1] > 10:
+                    shot_g = shot_g.crop(crop)
+            a = shot_g.resize(PREVIEW_GRID).tobytes()
+            b = src.convert("L").resize(PREVIEW_GRID).tobytes()
+    except Exception:
+        return None
+    gw, gh = PREVIEW_GRID
+    lo, hi = int(gh * PREVIEW_BAND[0]), int(gh * PREVIEW_BAND[1])
+    diffs = [abs(a[y * gw + x] - b[y * gw + x]) for y in range(lo, hi) for x in range(gw)]
+    return sum(diffs) / (len(diffs) * 255) if diffs else None

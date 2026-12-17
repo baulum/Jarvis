@@ -7,9 +7,15 @@ the session is stored again afterwards, a screenshot after each step. The agent 
 before the approval (accounts, files and values are checked and shown) and the action after it – every action with an
 effect outside Jarvis is risk *high*.
 
-``modes`` lists the browser views to try in order (``desktop`` / ``mobile`` = phone emulation). A view that does not
-offer the action (``NotSupportedError``) hands over to the next; if none does, the result is ``not_supported`` with
-the reasons – never a pretended success.
+``modes`` lists the browser views to try in order (``desktop`` / ``mobile`` = phone emulation / ``story`` = the phone
+emulation with an exact 9:16 screen for the story editor). A view that does not offer the action
+(``NotSupportedError``) hands over to the next; if none does, the result is ``not_supported`` with the reasons – never
+a pretended success.
+
+Stories are never cropped: a picture that is not exactly 9:16 is padded (edge colour, Pillow, temporary file) before
+the upload; if the editor surface still has another aspect ratio (e.g. an older Device Agent with the iPhone screen),
+the adapter stops before sharing with ``crop_detected`` and the picture is padded to the measured surface and tried
+once more. A preview that differs from the picture for other reasons stays ``failed`` – nothing is shared.
 """
 
 from __future__ import annotations
@@ -17,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
+import tempfile
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -32,7 +39,7 @@ from jarvis.uptik.adapters.instagram_media import (
     canonical_post_url,
 )
 from jarvis.uptik.circuit import LOGIN_REQUIRED, BlockSignal
-from jarvis.uptik.images import ImageInfo, check_image
+from jarvis.uptik.images import ImageInfo, check_image, pad_to_ratio
 from jarvis.uptik.images import notes as image_notes
 from jarvis.uptik.model import ManualReviewError, NotSupportedError, UptikError
 from jarvis.uptik.trace import StepTrace
@@ -44,6 +51,8 @@ if TYPE_CHECKING:
 PLATFORM = "instagram_reels"
 Run = Callable[[InstagramAdapter, "BrowserSession", StepTrace, dict[str, Any], list[str]], Awaitable[dict[str, Any]]]
 PROFILE_FIELDS = ("display_name", "bio", "website", "category")
+STORY_RATIO = 9 / 16
+VIEWS = {"desktop": "Desktop-Ansicht", "mobile": "mobile Ansicht", "story": "mobile Story-Ansicht (9:16)"}
 _URL_RE = re.compile(r"^https?://[^\s<>\"]{3,}$")
 
 
@@ -177,12 +186,15 @@ class InstagramActions:
             staged: list[str] = []
             session = None
             login_lost = False
-            view = "mobile Ansicht" if mode == "mobile" else "Desktop-Ansicht"
+            view = VIEWS.get(mode, mode)
             try:
                 for f in files:
                     staged.append(await runner.stage_video(f))
                 session = await runner.open(
-                    state, headless=bool(self.svc.settings["headless"]), mobile=mode == "mobile"
+                    state,
+                    headless=bool(self.svc.settings["headless"]),
+                    mobile=mode in ("mobile", "story"),
+                    **({"story": True} if mode == "story" else {}),
                 )
                 trace = StepTrace.for_run(session, self.svc.logs_dir, f"ig-{kind}-{mode}", acct["id"], self.svc.clock())
                 try:
@@ -201,7 +213,11 @@ class InstagramActions:
                     return {"status": "blocked", "mode": mode, **info, "error": _safe(str(e)), **trace.view()}
                 except UptikError as e:
                     info = await trace.failure(e)
-                    return {"status": "failed", "mode": mode, **info, "error": _safe(str(e)), **trace.view()}
+                    extra: dict[str, Any] = {"code": e.code}
+                    details = getattr(e, "details", None)
+                    if details:
+                        extra["details"] = dict(details)
+                    return {"status": "failed", "mode": mode, **info, **extra, "error": _safe(str(e)), **trace.view()}
                 except Exception as e:
                     info = await trace.failure(e)
                     err = f"Browserfehler ({type(e).__name__}): {_safe(str(e))}"
@@ -261,14 +277,48 @@ class InstagramActions:
         path = await self.recheck(a, "image", "story")
         if path is None:
             raise ToolUserError("image fehlt")
-
-        async def fn(ad: InstagramAdapter, s: BrowserSession, tr: StepTrace, acct: dict[str, Any], f: list[str]) -> Any:
-            return await ad.publish_story(s, f[0], tr)
-
-        out = await self.run(a.get("account"), "story", fn, modes=("mobile",), files=[path], actor=actor)
+        with tempfile.TemporaryDirectory(prefix="uptik-story-") as tmp:
+            padded = await asyncio.to_thread(pad_to_ratio, path, STORY_RATIO, Path(tmp) / f"{path.stem}-9x16.png")
+            upload = Path(padded["path"]) if padded else path
+            out = await self._story_run(a, upload, actor)
+            details = out.get("details") or {}
+            surface = details.get("surface")
+            if (
+                out.get("status") == "failed"
+                and out.get("code") == "crop_detected"
+                and surface
+                and "preview_diff" not in details
+                and surface[0] > 0
+                and surface[1] > 0
+            ):
+                # the editor has another shape than 9:16 – fit the picture to exactly that shape and try once more
+                refit = await asyncio.to_thread(
+                    pad_to_ratio, path, surface[0] / surface[1], Path(tmp) / f"{path.stem}-fit.png"
+                )
+                if refit:
+                    first = {k: out.get(k) for k in ("error", "code", "details", "log_dir")}
+                    out = await self._story_run(a, Path(refit["path"]), actor)
+                    out["first_attempt"] = first
+                    padded = refit
+        if padded:
+            out["padded"] = {k: v for k, v in padded.items() if k != "path"}
         if out.get("status") == "published":
             await self.svc._notify("uptik.published", "Instagram-Story veröffentlicht", f"„{path.name}“")
         return out
+
+    async def _story_run(self, a: dict[str, Any], upload: Path, actor: str) -> dict[str, Any]:
+        from PIL import Image
+
+        def _size() -> tuple[int, int]:
+            with Image.open(upload) as im:
+                return int(im.size[0]), int(im.size[1])
+
+        size = await asyncio.to_thread(_size)
+
+        async def fn(ad: InstagramAdapter, s: BrowserSession, tr: StepTrace, acct: dict[str, Any], f: list[str]) -> Any:
+            return await ad.publish_story(s, f[0], tr, size=size, source=str(upload))
+
+        return await self.run(a.get("account"), "story", fn, modes=("story",), files=[upload], actor=actor)
 
     # ------------------------------------------------------------------ highlight
     async def prepare_highlight(self, a: dict[str, Any]) -> dict[str, Any]:
@@ -278,11 +328,14 @@ class InstagramActions:
             raise ToolUserError(f"Highlight-Name mit 1–{HIGHLIGHT_NAME_MAX} Zeichen angeben")
         count = int(a.get("story_count") or 1)
         if not 1 <= count <= 30:
-            raise ToolUserError("story_count: 1–30 (die neuesten Storys)")
+            raise ToolUserError("story_count: 1–30 (Storys von heute)")
+        skip = int(a.get("skip_newest") or 0)
+        if not 0 <= skip <= 29 or skip + count > 30:
+            raise ToolUserError("skip_newest: 0–29, skip_newest + story_count höchstens 30")
         idx = a.get("cover_story_index")
         if idx is not None and not 1 <= int(idx) <= count:
             raise ToolUserError(f"cover_story_index: 1–{count}")
-        out = {**a, "name": name, "story_count": count, **self._account_args(acct)}
+        out = {**a, "name": name, "story_count": count, "skip_newest": skip, **self._account_args(acct)}
         if a.get("cover_image"):
             out.update(self._image_args("cover_image", await self.image(str(a["cover_image"]), "cover"), "cover"))
         return out
@@ -291,6 +344,8 @@ class InstagramActions:
         a = {**a, "name": str(a.get("name") or "").strip()}
         cover = await self.recheck(a, "cover_image", "cover")
         count = int(a.get("story_count") or 1)
+        skip = int(a.get("skip_newest") or 0)
+        today = self.svc.clock().astimezone().date()  # Instagram dates the tiles in the browser's (local) time
 
         async def fn(ad: InstagramAdapter, s: BrowserSession, tr: StepTrace, acct: dict[str, Any], f: list[str]) -> Any:
             return await ad.create_highlight(
@@ -299,12 +354,15 @@ class InstagramActions:
                 handle=await self._handle(ad, s, acct),
                 name=a["name"],
                 story_count=count,
+                skip_newest=skip,
                 cover_path=f[0] if f else None,
                 cover_story_index=int(a["cover_story_index"]) if a.get("cover_story_index") else None,
+                today=today,
             )
 
         files = [cover] if cover else []
-        return await self.run(a.get("account"), "highlight", fn, modes=("mobile", "desktop"), files=files, actor=actor)
+        # the desktop dialog is the one checked live (2026-12-17); the mobile view showed no „New“ entry
+        return await self.run(a.get("account"), "highlight", fn, modes=("desktop", "mobile"), files=files, actor=actor)
 
     # ------------------------------------------------------------------ profile (never the username)
     async def prepare_profile(self, a: dict[str, Any]) -> dict[str, Any]:

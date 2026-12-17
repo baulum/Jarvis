@@ -14,6 +14,7 @@ from PIL import Image
 
 from jarvis.tools.registry import ToolContext
 from jarvis.uptik import store as store_module
+from jarvis.uptik.adapters.instagram_media import CropDetectedError
 from jarvis.uptik.model import ManualReviewError, NotSupportedError
 from jarvis.uptik.store import UptikStore
 
@@ -211,7 +212,11 @@ class Recorder:
         self.calls: list[dict[str, Any]] = []
 
     async def __call__(self, s: Any, *args: Any, **kw: Any) -> Any:
-        self.calls.append({"mobile": s.mobile, "args": args, "kw": kw})
+        self.calls.append({"mobile": s.mobile, "story": getattr(s, "story", False), "args": args, "kw": kw})
+        if kw.get("source"):  # the story flow hands over the file it uploads – keep a copy of its facts
+            with Image.open(kw["source"]) as im:
+                self.calls[-1]["source_size"] = im.size
+                self.calls[-1]["source_corner"] = im.convert("RGB").getpixel((0, 0))
         out = self.outcomes.pop(0) if len(self.outcomes) > 1 else self.outcomes[0]
         if isinstance(out, BaseException):
             raise out
@@ -274,7 +279,9 @@ async def test_story_runs_in_the_mobile_view_with_a_checked_image(
     out = await approve(uptik, res)
     assert out["result"]["data"]["status"] == "published"
     [call] = rec.calls
-    assert call["mobile"] is True and call["args"][0] == str(story)
+    assert call["mobile"] is True and call["story"] is True  # the exact 9:16 phone screen
+    assert call["args"][0] == str(story) and call["kw"]["size"] == (1080, 1920) and call["kw"]["source"] == str(story)
+    assert "padded" not in out["result"]["data"] and out["result"]["data"]["mode"] == "story"
     assert "uptik.published" in uptik.notifier.events()
 
     feed = png(uptik.video.parent, "feed.png")
@@ -295,7 +302,55 @@ async def test_story_image_changed_after_approval_is_refused(
     assert rec.calls == []
 
 
-async def test_highlight_mobile_first_with_cover_image(uptik: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_story_not_exactly_9_16_is_padded_never_cropped(
+    uptik: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await ig(uptik)
+    story = png(uptik.video.parent, "story.png", size=(1080, 1940), color="#0f0f0f")  # 1 % taller – accepted
+    rec = patch(uptik, monkeypatch, "publish_story", Recorder({"status": "published"}))
+    out = await approve(uptik, await run(uptik, "uptik_instagram_publish_story", {"image": str(story)}))
+    data = out["result"]["data"]
+    [call] = rec.calls
+    assert call["kw"]["size"] == (1091, 1940) and call["source_size"] == (1091, 1940)
+    assert call["args"][0] != str(story) and call["source_corner"] == (15, 15, 15)  # padded in the edge colour
+    assert data["status"] == "published" and data["padded"]["color"] == "#0f0f0f"
+    assert data["padded"]["source"] == [1080, 1940] and data["padded"]["width"] == 1091
+    assert not Path(call["args"][0]).exists()  # the temporary file is gone afterwards
+
+
+async def test_story_crop_detected_is_padded_to_the_editor_shape_and_tried_once_more(
+    uptik: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await ig(uptik)
+    story = png(uptik.video.parent, "story.png", size=(1080, 1920))
+    crop = CropDetectedError("Editor 390×844", details={"surface": [390, 844], "image": [1080, 1920]})
+    rec = patch(uptik, monkeypatch, "publish_story", Recorder(crop, {"status": "published"}))
+    out = await approve(uptik, await run(uptik, "uptik_instagram_publish_story", {"image": str(story)}))
+    data = out["result"]["data"]
+    assert len(rec.calls) == 2 and data["status"] == "published"
+    w, h = rec.calls[1]["kw"]["size"]
+    assert (w, h) == (1080, 2337) and abs(w / h - 390 / 844) < 0.001  # bars above and below, nothing cut
+    assert data["first_attempt"]["code"] == "crop_detected"
+    assert data["padded"]["pad"][0] == 0 and data["padded"]["pad"][1] > 0
+
+
+async def test_story_preview_mismatch_is_not_retried_and_not_shared(
+    uptik: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await ig(uptik)
+    story = png(uptik.video.parent, "story.png", size=(1080, 1920))
+    crop = CropDetectedError("Vorschau", details={"surface": [360, 640], "preview_diff": 0.09})
+    rec = patch(uptik, monkeypatch, "publish_story", Recorder(crop))
+    out = await approve(uptik, await run(uptik, "uptik_instagram_publish_story", {"image": str(story)}))
+    data = out["result"]["data"]
+    assert len(rec.calls) == 1
+    assert data["status"] == "failed" and data["code"] == "crop_detected" and data["details"]["preview_diff"] == 0.09
+    assert "uptik.published" not in uptik.notifier.events()
+
+
+async def test_highlight_desktop_first_with_cover_image(
+    uptik: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
     await ig(uptik)
     cover = png(uptik.video.parent, "cover.png", size=(1080, 1080))
     rec = patch(uptik, monkeypatch, "create_highlight", Recorder({"status": "created", "verified": True}))
@@ -304,11 +359,26 @@ async def test_highlight_mobile_first_with_cover_image(uptik: SimpleNamespace, m
     out = await approve(uptik, res)
     assert out["result"]["data"]["status"] == "created"
     [call] = rec.calls
-    assert call["mobile"] is True
-    assert call["kw"]["name"] == "Projekte" and call["kw"]["story_count"] == 3
+    assert call["mobile"] is False  # the desktop dialog is the one checked live
+    assert call["kw"]["name"] == "Projekte" and call["kw"]["story_count"] == 3 and call["kw"]["skip_newest"] == 0
     assert call["kw"]["cover_path"] == str(cover) and call["kw"]["handle"] == "pje_systems"
+    assert call["kw"]["today"] == T0.astimezone().date()
     res = await run(uptik, "uptik_instagram_create_highlight", {"name": "Viel zu langer Name"})
     assert res.status == "error"
+
+
+async def test_highlight_skip_newest_is_passed_and_checked(
+    uptik: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await ig(uptik)
+    rec = patch(uptik, monkeypatch, "create_highlight", Recorder({"status": "created", "verified": True}))
+    res = await run(uptik, "uptik_instagram_create_highlight", {"name": "Projekte", "story_count": 2, "skip_newest": 3})
+    assert res.status == "approval_required" and "3 neuesten übersprungen" in (res.message or str(res))
+    await approve(uptik, res)
+    assert rec.calls[0]["kw"]["skip_newest"] == 3 and rec.calls[0]["kw"]["story_count"] == 2
+    for bad in ({"skip_newest": -1}, {"skip_newest": 29, "story_count": 2}):
+        res = await run(uptik, "uptik_instagram_create_highlight", {"name": "X", **bad})
+        assert res.status == "error"
 
 
 async def test_profile_never_takes_a_username_and_retries_missing_fields_mobile(

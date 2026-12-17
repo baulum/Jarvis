@@ -10,7 +10,11 @@ fingerprint, no proxies, the automation flag stays visible.
 
 One deliberate exception, asked for by Sir: ``open(..., mobile=True)`` gives the context a phone profile (iPhone
 viewport, mobile user agent, touch) – instagram.com offers stories and some profile actions only in its mobile web
-view. Same cookies, same session; nothing else is disguised.
+view. Same cookies, same session; nothing else is disguised. ``story=True`` narrows that phone screen to exactly 9:16
+(360×640 CSS px at 3× = a 1080×1920 canvas): the web story editor is a canvas of the viewport's size that draws the
+picture *cover*-fitted, so on the taller iPhone screen (390×844) a 9:16 story lost ~5 % on each side (live 2026-12-17).
+
+The only measurement is ``box``: the bounding box of an element plus the viewport size (no script either).
 
 Every session is a fresh, non-persistent browser context: the login state comes in decrypted from the
 ``SessionVault`` and goes back out through ``storage_state()`` – no profile directory with plain cookies remains
@@ -40,12 +44,17 @@ MOBILE_CONTEXT: dict[str, Any] = {
     "is_mobile": True,
     "has_touch": True,
 }
+# The story editor's canvas fills the viewport; exactly 9:16 shows a 9:16 story whole (and renders it at 1080×1920).
+STORY_VIEWPORT = {"width": 360, "height": 640}
+STORY_CONTEXT: dict[str, Any] = {**MOBILE_CONTEXT, "viewport": STORY_VIEWPORT, "screen": STORY_VIEWPORT}
 DESKTOP_CONTEXT: dict[str, Any] = {"viewport": {"width": 1440, "height": 900}}
 MAX_HTML = 20_000
 MAX_LIST = 200
 
 
-def context_options(mobile: bool) -> dict[str, Any]:
+def context_options(mobile: bool, story: bool = False) -> dict[str, Any]:
+    if mobile and story:
+        return dict(STORY_CONTEXT)
     return dict(MOBILE_CONTEXT if mobile else DESKTOP_CONTEXT)
 
 
@@ -113,6 +122,11 @@ class BrowserSession(Protocol):
         pointer – a virtualised list renders its next rows); best effort."""
         ...
 
+    async def box(self, selector: str) -> dict[str, float] | None:
+        """Bounding box of the first match in CSS pixels (``x``, ``y``, ``width``, ``height``) plus the viewport
+        (``vw``, ``vh``); None if there is no match or it has no box."""
+        ...
+
 
 TAG_RE = re.compile(r"^[a-z0-9-]{1,24}$")
 TAG_SCRIPT = (
@@ -128,7 +142,7 @@ class Runner(ABC):
 
     @abstractmethod
     async def open(
-        self, storage_state: dict[str, Any] | None, *, headless: bool, mobile: bool = False
+        self, storage_state: dict[str, Any] | None, *, headless: bool, mobile: bool = False, story: bool = False
     ) -> BrowserSession: ...
 
     async def stage_video(self, path: Path) -> str:
@@ -330,6 +344,17 @@ class _PlaywrightSession:
         await self.page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, steps=2)
         await self.page.mouse.wheel(0, max(-2_000, min(2_000, int(dy))))
 
+    async def box(self, selector: str) -> dict[str, float] | None:
+        try:
+            b = await self.page.locator(selector).first.bounding_box(timeout=3_000)
+        except Exception:
+            return None
+        if not b:
+            return None
+        vp = self.page.viewport_size or {}
+        box = {k: float(b[k]) for k in ("x", "y", "width", "height")}
+        return {**box, "vw": float(vp.get("width") or 0), "vh": float(vp.get("height") or 0)}
+
     async def close(self) -> None:
         for closer in (self._context.close, self._browser.close, self._pw.stop):
             try:
@@ -354,7 +379,7 @@ class LocalRunner(Runner):
         return True, ""
 
     async def open(
-        self, storage_state: dict[str, Any] | None, *, headless: bool, mobile: bool = False
+        self, storage_state: dict[str, Any] | None, *, headless: bool, mobile: bool = False, story: bool = False
     ) -> BrowserSession:
         from playwright.async_api import async_playwright
 
@@ -369,7 +394,7 @@ class LocalRunner(Runner):
                 browser = await pw.chromium.launch(headless=headless)
             context = await browser.new_context(
                 storage_state=storage_state,  # type: ignore[arg-type]
-                **context_options(mobile),
+                **context_options(mobile, story),
             )
             page = await context.new_page()
         except Exception as e:
@@ -489,6 +514,11 @@ class _DeviceSession:
     async def wheel(self, selector: str, dy: int) -> None:
         await self._op("wheel", selector=selector, dy=int(dy))
 
+    async def box(self, selector: str) -> dict[str, float] | None:
+        # an older Device Agent answers "Unbekannte Operation" (PermanentError) – the caller treats that as unmeasurable
+        res = (await self._op("box", selector=selector) or {}).get("box")
+        return dict(res) if isinstance(res, dict) else None
+
     async def close(self) -> None:
         try:
             await self._op("close", timeout_s=30)
@@ -516,7 +546,7 @@ class DeviceRunner(Runner):
         return (True, "") if ok else (False, f"Browser-Automatisierung auf {conn.name} nicht verfügbar: {reason}")
 
     async def open(
-        self, storage_state: dict[str, Any] | None, *, headless: bool, mobile: bool = False
+        self, storage_state: dict[str, Any] | None, *, headless: bool, mobile: bool = False, story: bool = False
     ) -> BrowserSession:
         from jarvis.devices.hub import DeviceError
 
@@ -524,7 +554,13 @@ class DeviceRunner(Runner):
             res = await self.hub.call(
                 self.device or None,
                 "browser.session",
-                {"op": "open", "headless": headless, "state": storage_state, **({"mobile": True} if mobile else {})},
+                {
+                    "op": "open",
+                    "headless": headless,
+                    "state": storage_state,
+                    **({"mobile": True} if mobile else {}),
+                    **({"story": True} if mobile and story else {}),
+                },
                 120,
             )
         except DeviceError as e:

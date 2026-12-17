@@ -242,3 +242,107 @@ def test_session_vault_encrypts_binds_account_and_deletes(tmp_path: Path, secret
     with pytest.raises(ValueError):
         vault.save("../../etc/passwd", state)
     assert json.dumps(state)  # sanity
+
+
+# --------------------------------------------------------------------------- story fit: viewport, padding, comparison
+def test_story_context_is_exactly_9_16_and_renders_1080x1920() -> None:
+    from jarvis.uptik.runners import MOBILE_CONTEXT, context_options
+
+    story = context_options(True, story=True)
+    vp = story["viewport"]
+    assert vp["width"] * 16 == vp["height"] * 9 and story["screen"] == vp
+    assert story["device_scale_factor"] * vp["width"] == 1080
+    assert story["user_agent"] == MOBILE_CONTEXT["user_agent"] and story["is_mobile"] and story["has_touch"]
+    assert context_options(True)["viewport"] == MOBILE_CONTEXT["viewport"]  # other mobile flows unchanged
+    assert context_options(False, story=True)["viewport"] == {"width": 1440, "height": 900}
+
+
+async def test_device_runner_asks_for_the_story_screen() -> None:
+    from jarvis.uptik.runners import DeviceRunner
+
+    calls: list[dict] = []
+
+    class Hub:
+        async def call(self, device: Any, action: str, args: dict, timeout: float) -> dict:
+            calls.append(args)
+            return {"session": "s1", "box": {"x": 0, "y": 0, "width": 360, "height": 640, "vw": 360, "vh": 640}}
+
+    runner = DeviceRunner(Hub(), "mac")
+    s = await runner.open({"cookies": []}, headless=False, mobile=True, story=True)
+    assert calls[0]["mobile"] is True and calls[0]["story"] is True
+    await runner.open(None, headless=False, mobile=True)
+    assert "story" not in calls[1]
+    assert (await s.box("canvas"))["width"] == 360
+    assert calls[-1] == {"op": "box", "session": "s1", "selector": "canvas"}
+
+
+def _img(path: Path, size: tuple[int, int], color: tuple[int, int, int] = (15, 15, 15)) -> Path:
+    from PIL import Image
+
+    Image.new("RGB", size, color).save(path)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("size", "ratio", "want", "pad"),
+    [
+        ((1080, 1940), 9 / 16, (1091, 1940), (5, 0, 6, 0)),  # too tall → bars left and right
+        ((1080, 1900), 9 / 16, (1080, 1920), (0, 10, 0, 10)),  # too wide → bars above and below
+        ((1080, 1920), 390 / 844, (1080, 2337), (0, 208, 0, 209)),  # 9:16 onto the iPhone screen
+    ],
+)
+def test_pad_to_ratio_never_crops(tmp_path: Path, size: tuple, ratio: float, want: tuple, pad: tuple) -> None:
+    from PIL import Image
+
+    from jarvis.uptik.images import pad_to_ratio, same_ratio
+
+    src = _img(tmp_path / "s.png", size, (15, 15, 15))
+    with Image.open(src) as im:  # a bright mark in the middle must survive unchanged
+        im.paste((250, 120, 40), (size[0] // 2 - 5, size[1] // 2 - 5, size[0] // 2 + 5, size[1] // 2 + 5))
+        im.save(src)
+    out = pad_to_ratio(src, ratio, tmp_path / "out" / "p.png")
+    assert out is not None and (out["width"], out["height"]) == want and tuple(out["pad"]) == pad
+    assert out["color"] == "#0f0f0f" and out["source"] == list(size)
+    with Image.open(out["path"]) as im:
+        assert im.size == want and same_ratio(im.size[0] / im.size[1], ratio)
+        left, top = pad[0], pad[1]
+        assert im.getpixel((left + size[0] // 2, top + size[1] // 2)) == (250, 120, 40)
+        assert im.getpixel((0, 0)) == (15, 15, 15)
+
+
+def test_pad_to_ratio_leaves_a_fitting_image_alone(tmp_path: Path) -> None:
+    from jarvis.uptik.images import pad_to_ratio
+
+    src = _img(tmp_path / "s.png", (1080, 1920))
+    assert pad_to_ratio(src, 9 / 16, tmp_path / "p.png") is None and not (tmp_path / "p.png").exists()
+
+
+def test_edge_color_is_the_outer_ring_not_the_middle() -> None:
+    from PIL import Image
+
+    from jarvis.uptik.images import edge_color
+
+    im = Image.new("RGB", (1080, 1920), (16, 15, 14))
+    im.paste((255, 255, 255), (100, 100, 980, 1820))  # bright content inside, dark edge
+    assert edge_color(im) == (16, 15, 14)
+
+
+def test_preview_diff_tells_whole_from_cropped(tmp_path: Path) -> None:
+    from PIL import Image, ImageDraw
+
+    from jarvis.uptik.images import preview_diff
+
+    src = Image.new("RGB", (1080, 1920), (15, 15, 15))
+    d = ImageDraw.Draw(src)
+    for i in range(30):
+        x, y = (i * 191) % 900, 200 + (i * 277) % 1500
+        d.rectangle([x, y, x + 150, y + 80], fill=(200, 200, 200))
+    src.save(tmp_path / "src.png")
+    src.resize((1080, 1920)).save(tmp_path / "whole.png")
+    big = src.resize((1243, 2210))  # the live 390×844 cover fit, cut to the screen
+    big.crop((81, 145, 81 + 1080, 145 + 1920)).save(tmp_path / "crop.png")
+    box = {"x": 0, "y": 0, "width": 360, "height": 640, "vw": 360, "vh": 640}
+    whole = preview_diff(tmp_path / "whole.png", tmp_path / "src.png", box)
+    cropped = preview_diff(tmp_path / "crop.png", tmp_path / "src.png", box)
+    assert whole is not None and cropped is not None and whole < 0.01 < 0.03 < cropped
+    assert preview_diff(tmp_path / "missing.png", tmp_path / "src.png") is None

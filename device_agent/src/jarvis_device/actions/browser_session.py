@@ -4,7 +4,8 @@ storage state, close.
 
 Like ``browser.automate``: declarative steps only, no caller-supplied JavaScript, http(s) addresses only, files only
 from the agent's allowed folders. The one fixed script is ``tag``: it sets the marker attribute ``data-uptik`` on
-matched elements (so fields whose own attributes change while typing stay addressable) – nothing else. The browser
+matched elements (so fields whose own attributes change while typing stay addressable) – nothing else. ``box`` only
+measures (bounding box of an element and the viewport). The browser
 is the installed Google Chrome (else Edge on Windows, else Playwright's Chromium) with its defaults – no stealth
 switches, no changed user agent, no proxy. The login state arrives from the Core with ``open`` and goes back with
 ``storage_state``; the context is not persistent, nothing of it is written to disk here. Idle sessions close after
@@ -50,6 +51,7 @@ OPS = (
     "tag",
     "scroll_into_view",
     "wheel",
+    "box",
     "statuses",
     "storage_state",
     "close",
@@ -74,6 +76,11 @@ MOBILE_CONTEXT: dict[str, Any] = {
     "is_mobile": True,
     "has_touch": True,
 }
+# ``open`` with ``mobile`` and ``story: true``: the same phone, but exactly 9:16 – Instagram's web story editor draws
+# the picture cover-fitted on a canvas of the viewport's size, so only a 9:16 screen shows a 9:16 story whole (the
+# Core's ``jarvis.uptik.runners.STORY_CONTEXT``).
+STORY_VIEWPORT = {"width": 360, "height": 640}
+STORY_CONTEXT: dict[str, Any] = {**MOBILE_CONTEXT, "viewport": STORY_VIEWPORT, "screen": STORY_VIEWPORT}
 
 
 class SessionError(Exception):
@@ -193,7 +200,10 @@ class BrowserSessions:
                 browser = await pw.chromium.launch(channel="msedge", headless=headless)
             else:
                 browser = await pw.chromium.launch(headless=headless)
-            opts = dict(MOBILE_CONTEXT) if a.get("mobile") is True else {"viewport": {"width": 1440, "height": 900}}
+            if a.get("mobile") is True:
+                opts = dict(STORY_CONTEXT if a.get("story") is True else MOBILE_CONTEXT)
+            else:
+                opts = {"viewport": {"width": 1440, "height": 900}}
             context = await browser.new_context(storage_state=state, **opts)
             page = await context.new_page()
         except Exception as e:
@@ -346,6 +356,18 @@ class BrowserSessions:
                 await page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, steps=2)
                 await page.mouse.wheel(0, dy)
                 return {"ok": True}
+            if op == "box":
+                try:
+                    b = await page.locator(_sel(a)).first.bounding_box(timeout=3_000)
+                except SessionError:
+                    raise
+                except Exception:
+                    b = None
+                if not b:
+                    return {"box": None}
+                vp = page.viewport_size or {}
+                box = {k: float(b[k]) for k in ("x", "y", "width", "height")}
+                return {"box": {**box, "vw": vp.get("width"), "vh": vp.get("height")}}
             if op == "statuses":
                 out, s.statuses = s.statuses, []
                 return {"statuses": out}

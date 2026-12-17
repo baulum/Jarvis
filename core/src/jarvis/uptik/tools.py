@@ -494,8 +494,11 @@ def instagram_tool_specs(
         ),
         ToolSpec(
             "uptik_instagram_publish_story",
-            "Veröffentlicht ein Bild (PNG/JPG, 1080×1920) als Instagram-Story über die mobile Web-Ansicht. Bietet "
-            "instagram.com keinen Weg an, kommt status not_supported mit Begründung zurück. Braucht Freigabe.",
+            "Veröffentlicht ein Bild (PNG/JPG, 1080×1920) als Instagram-Story über die mobile Web-Ansicht (Viewport "
+            "exakt 9:16). Das Bild erscheint immer vollständig: Abweichungen vom Seitenverhältnis der Editor-Fläche "
+            "werden in der Randfarbe aufgefüllt, nie beschnitten; zeigt die Vorschau trotzdem nicht das ganze Bild, "
+            "bricht der Lauf vor dem Teilen ab (failed, code crop_detected). Bietet instagram.com keinen Weg an, "
+            "kommt status not_supported mit Begründung zurück. Braucht Freigabe.",
             _obj(
                 {
                     "image": {
@@ -522,9 +525,11 @@ def instagram_tool_specs(
         ),
         ToolSpec(
             "uptik_instagram_create_highlight",
-            "Legt aus den neuesten Storys ein Instagram-Highlight an: Name (max. 15 Zeichen), Anzahl der neuesten "
-            "Storys, Cover als eigenes Bild (cover_image) oder als eine der Storys (cover_story_index). Was das Web "
-            "nicht anbietet, endet mit not_supported, ohne etwas anzulegen. Braucht Freigabe.",
+            "Legt aus Storys von heute ein Instagram-Highlight an: Name (max. 15 Zeichen), story_count Storys ab "
+            "Position skip_newest+1 der neuesten (ältere Archiv-Storys werden nie gewählt), Cover als eine der Storys "
+            "(cover_story_index) oder als eigenes Bild (cover_image – lässt das Web das nicht zu, wird das Highlight "
+            "trotzdem angelegt und cover: not_supported gemeldet). Danach wird im Profil geprüft, dass der Name "
+            "erscheint. Braucht Freigabe.",
             _obj(
                 {
                     "name": {"type": "string", "minLength": 1, "maxLength": 15},
@@ -532,7 +537,13 @@ def instagram_tool_specs(
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 30,
-                        "description": "die N neuesten Storys (Standard 1)",
+                        "description": "Anzahl der Storys (Standard 1); alle müssen von heute sein",
+                    },
+                    "skip_newest": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 29,
+                        "description": "so viele der neuesten Storys überspringen (Standard 0)",
                     },
                     "cover_image": {
                         "type": "string",
@@ -559,8 +570,9 @@ def instagram_tool_specs(
             timeout_s=600,
             prepare=prep_highlight,
             summarize=lambda a: (
-                f"{_who(a)}: Highlight „{a.get('name')}“ aus den {a.get('story_count') or 1} neuesten "
-                "Storys anlegen"
+                f"{_who(a)}: Highlight „{a.get('name')}“ aus {a.get('story_count') or 1} Story/Storys von heute "
+                + (f"(die {int(a['skip_newest'])} neuesten übersprungen) " if a.get("skip_newest") else "(neueste) ")
+                + "anlegen"
                 + (f", Cover „{a.get('cover_image_name') or a.get('cover_image')}“" if a.get("cover_image") else "")
             ),
         ),

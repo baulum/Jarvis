@@ -9,9 +9,12 @@ reads (grid links, highlight names). ``>> nth=i`` addresses the i-th of several 
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pytest
+from PIL import Image, ImageDraw
 
 from jarvis.uptik.adapters import instagram, instagram_media
 from jarvis.uptik.adapters.instagram_media import InstagramAdapter
@@ -44,6 +47,7 @@ class IgPage:
         self.state: dict[str, Any] = {}
         self.actions: list[tuple[Any, ...]] = []
         self.shots: list[str] = []
+        self.boxes: dict[str, dict[str, Any]] = {}  # selector → bounding box + viewport (``box``)
 
     # -- scripting
     def add(
@@ -172,6 +176,9 @@ class IgPage:
 
     async def html(self, selector: str = "body") -> str:
         return '<div role="dialog"><button>Teilen</button><script>x()</script></div>'
+
+    async def box(self, selector: str) -> dict[str, Any] | None:
+        return self.boxes.get(selector) if self._el(selector) else None
 
     async def screenshot(self, path: str) -> str | None:
         self.shots.append(path)
@@ -657,27 +664,39 @@ def test_no_selector_targets_delete_or_the_username() -> None:
             assert "username" not in low and "benutzername" not in low, name
 
 
-# --------------------------------------------------------------------------- story (mobile view)
+# --------------------------------------------------------------------------- story (mobile view, exactly 9:16)
+STORY_SIZE = (1080, 1920)
+
+
+def surface(w: float = 360, h: float = 640, *, x: float = 0, y: float = 0, vw: int = 360, vh: int = 640) -> dict:
+    return {"x": x, "y": y, "width": w, "height": h, "vw": vw, "vh": vh}
+
+
 async def test_story_through_the_story_entry_and_file_chooser() -> None:
     page = IgPage()
     trigger = 'div[role="button"]:has-text("Your story")'
     assert trigger in IG.STORY_TRIGGER
 
     def editor(p: IgPage) -> None:
+        p.add("canvas")
         p.add(IG.STORY_SHARE[0], text="Add to your story", on_click=lambda q: q.add(IG.STORY_DONE[0]))
 
     page.pages = {HOME: lambda p: p.add(trigger, text="Your story", chooser=True, on_click=editor)}
+    page.boxes["canvas"] = surface()
 
-    out = await adapter(page).publish_story(page, "/img/story.png", trace(page))
+    out = await adapter(page).publish_story(page, "/img/story.png", trace(page), size=STORY_SIZE)
 
-    assert out == {"status": "published", "confirmed_by": "message"}
+    assert out["status"] == "published" and out["confirmed_by"] == "message"
+    assert out["fit"]["surface"] == [360, 640] and out["fit"]["image"] == [1080, 1920]
     assert ("choose", trigger, ["/img/story.png"]) in page.actions
     assert IG.STORY_SHARE[0] in page.clicks()
 
 
-def story_url_page(share_sel: str, *, share_text: str = "Share story", redirect: bool = True) -> IgPage:
-    """/create/story/ as seen live on 2026-12-17: the home page offers no story entry, the editor shows the picture
-    and a white pill „Share story“; sharing leads back to the feed."""
+def story_url_page(
+    share_sel: str, *, share_text: str = "Share story", redirect: bool = True, box: dict | None = None
+) -> IgPage:
+    """/create/story/ as seen live on 2026-12-17: the home page offers no story entry, the editor is a canvas the size
+    of the viewport with the picture cover-fitted and a white pill „Share story“; sharing leads back to the feed."""
     page = IgPage()
 
     def shared(p: IgPage) -> None:
@@ -687,13 +706,14 @@ def story_url_page(share_sel: str, *, share_text: str = "Share story", redirect:
             p.drop(share_sel)
 
     def editor(p: IgPage) -> None:
-        p.add('img[src^="blob:"]')
+        p.add("canvas")
         p.add(share_sel, text=share_text, on_click=shared)
 
     page.pages = {
         HOME: lambda p: None,
         IG.STORY_URL: lambda p: p.add(IG.STORY_FILE_INPUT[0], on_upload=editor),
     }
+    page.boxes["canvas"] = surface() if box is None else box
     return page
 
 
@@ -713,9 +733,9 @@ async def test_story_share_button_variants_and_redirect_confirmation(sel: str, t
     assert sel in IG.STORY_SHARE
     page = story_url_page(sel, share_text=text)
 
-    out = await adapter(page).publish_story(page, "/img/story.png", trace(page))
+    out = await adapter(page).publish_story(page, "/img/story.png", trace(page), size=STORY_SIZE)
 
-    assert out == {"status": "published", "confirmed_by": "redirect"}
+    assert out["status"] == "published" and out["confirmed_by"] == "redirect"
     assert ("upload", IG.STORY_FILE_INPUT[0], ["/img/story.png"]) in page.actions
     assert sel in page.clicks() and page.state["story"]
 
@@ -731,7 +751,7 @@ async def test_story_that_is_not_confirmed_fails() -> None:
     page = story_url_page(sel, redirect=False)  # the click changes nothing: editor stays open, no message
 
     with pytest.raises(PermanentError, match="nicht bestätigt") as exc:
-        await adapter(page).publish_story(page, "/img/story.png", trace(page))
+        await adapter(page).publish_story(page, "/img/story.png", trace(page), size=STORY_SIZE)
 
     assert exc.value.code == "unconfirmed"
     assert page.clicks().count(sel) == 1  # clicked once, never again on its own
@@ -742,68 +762,295 @@ async def test_story_without_any_entry_is_not_supported() -> None:
     page.pages = {HOME: lambda p: None, IG.STORY_URL: lambda p: p.add(IG.NOT_FOUND[0])}
 
     with pytest.raises(NotSupportedError, match="keinen Story-Upload"):
-        await adapter(page).publish_story(page, "/img/story.png", trace(page))
+        await adapter(page).publish_story(page, "/img/story.png", trace(page), size=STORY_SIZE)
 
     assert not any(a[0] in ("upload", "choose") for a in page.actions)
 
 
-# --------------------------------------------------------------------------- highlight
-def highlight_page(*, stories: int = 5) -> IgPage:
-    page = IgPage()
+@pytest.mark.parametrize(
+    ("box", "why"),
+    [
+        (surface(390, 844, vw=390, vh=844), "anderes Seitenverhältnis"),  # the live error: the iPhone screen
+        (surface(475, 844, x=-42, vw=390, vh=844), "über den Bildschirm"),  # the picture drawn wider than the screen
+        (surface(360, 600), "anderes Seitenverhältnis"),
+    ],
+)
+async def test_story_whose_editor_would_crop_is_never_shared(box: dict, why: str) -> None:
+    sel = IG.STORY_SHARE[0]
+    page = story_url_page(sel, box=box)
 
-    def step_next(p: IgPage) -> None:
-        step = p.state.get("hl_step", 0)
-        if step == 0:  # name → story selection
-            p.drop(IG.HIGHLIGHT_NAME[0])
-            p.add(
-                IG.STORY_PICK[0],
-                count=stories,
-                on_click=lambda q: q.state.__setitem__("picked", q.state.get("picked", 0) + 1),
-            )
-        elif step == 1:  # selection → cover step
-            p.drop(instagram.NEXT[0])
-            p.add(IG.STORY_PICK[0], count=p.state.get("picked", 0))
-            p.add(IG.DIALOG_DONE[0], text="Done", on_click=done)
-        p.state["hl_step"] = step + 1
+    with pytest.raises(IG.CropDetectedError, match=why) as exc:
+        await adapter(page).publish_story(page, "/img/story.png", trace(page), size=STORY_SIZE)
 
-    def done(p: IgPage) -> None:
-        p.state["created"] = True
-        p.drop(IG.DIALOG_DONE[0], IG.STORY_PICK[0])
-
-    def open_dialog(p: IgPage) -> None:
-        p.add(IG.HIGHLIGHT_NAME[0])
-        p.add(instagram.NEXT[0], text="Next", on_click=step_next)
-
-    def profile(p: IgPage) -> None:
-        p.add(IG.NEW_HIGHLIGHT[0], text="New", on_click=open_dialog)
-        p.add(IG.HIGHLIGHT_ITEMS[0], texts=["Leistungen"] + (["Projekte"] if p.state.get("created") else []))
-
-    page.pages = {PROFILE: profile}
-    return page
+    assert exc.value.code == "crop_detected"
+    assert exc.value.details["surface"] == [round(box["width"]), round(box["height"])]
+    assert exc.value.details["image"] == [1080, 1920]
+    assert sel not in page.clicks() and not page.state.get("story")  # stopped before „Share story“
 
 
-async def test_highlight_with_name_newest_stories_and_cover_story() -> None:
-    page = highlight_page()
+async def test_story_preview_that_cannot_be_measured_is_not_shared() -> None:
+    sel = IG.STORY_SHARE[0]
+    page = story_url_page(sel)
+    page.boxes.clear()  # no editor surface (or an older Device Agent without "box")
 
-    out = await adapter(page).create_highlight(
-        page, trace(page), handle="pje_systems", name="Projekte", story_count=3, cover_story_index=2
-    )
+    with pytest.raises(IG.CropDetectedError) as exc:
+        await adapter(page).publish_story(page, "/img/story.png", trace(page), size=STORY_SIZE)
 
-    assert out == {"status": "created", "name": "Projekte", "stories": 3, "verified": True}
-    assert (IG.HIGHLIGHT_NAME[0], "Projekte") in page.typed()
-    picks = [c for c in page.clicks() if c.startswith(IG.STORY_PICK[0])]
-    assert picks == [f"{IG.STORY_PICK[0]} >> nth={i}" for i in (0, 1, 2)] + [f"{IG.STORY_PICK[0]} >> nth=1"]
+    assert exc.value.code == "crop_unverified"
+    assert sel not in page.clicks()
 
 
-async def test_highlight_cover_upload_that_the_web_lacks_creates_nothing() -> None:
-    page = highlight_page()
+def rich_image(path: Path, size: tuple[int, int] = STORY_SIZE) -> Path:
+    """A 9:16 picture with content up to the edges (like PJE's text stories)."""
+    im = Image.new("RGB", size, (15, 15, 15))
+    d = ImageDraw.Draw(im)
+    for i in range(40):
+        x, y = (i * 173) % (size[0] - 120), 150 + (i * 311) % (size[1] - 400)
+        d.rectangle([x, y, x + 60 + (i * 37) % 200, y + 30 + (i * 53) % 90], fill=(60 + i * 4, 60 + i * 4, 60 + i * 4))
+    d.rectangle([0, 900, 40, 1000], fill=(240, 240, 240))  # text right at the left edge
+    im.save(path)
+    return path
 
-    with pytest.raises(NotSupportedError, match="Cover-Bild"):
-        await adapter(page).create_highlight(
-            page, trace(page), handle="pje_systems", name="Projekte", story_count=1, cover_path="/img/cover.png"
+
+class ShotPage(IgPage):
+    """Screenshots are real PNGs: ``render`` turns the source picture into what the editor shows."""
+
+    def __init__(self, source: Path, render: Callable[[Image.Image], Image.Image]) -> None:
+        super().__init__()
+        self.source, self.render = source, render
+
+    async def screenshot(self, path: str) -> str | None:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        with Image.open(self.source) as im:
+            self.render(im.convert("RGB")).save(path)
+        self.shots.append(path)
+        return path
+
+
+def cover_zoom(im: Image.Image) -> Image.Image:
+    """What the live editor did on 390×844: the 9:16 picture scaled to the full height, the sides cut off."""
+    w, h = im.size
+    scale = 844 / 390 * w / h  # > 1: the picture is wider than the screen
+    big = im.resize((round(w * scale), round(h * scale)))
+    left = (big.size[0] - w) // 2
+    return big.crop((left, (big.size[1] - h) // 2, left + w, (big.size[1] - h) // 2 + h))
+
+
+@pytest.mark.parametrize(("render", "ok"), [(lambda im: im.resize((1080, 1920)), True), (cover_zoom, False)])
+async def test_story_preview_screenshot_must_show_the_whole_picture(
+    tmp_path: Path, render: Callable[[Image.Image], Image.Image], ok: bool
+) -> None:
+    src = rich_image(tmp_path / "story.png")
+    sel = IG.STORY_SHARE[0]
+    page = ShotPage(src, render)
+    page.pages = story_url_page(sel).pages
+    page.boxes["canvas"] = surface()
+
+    if ok:
+        out = await adapter(page).publish_story(page, str(src), trace(page, tmp_path / "log"), size=STORY_SIZE,
+                                                source=str(src))  # fmt: skip
+        assert out["status"] == "published" and out["fit"]["preview_diff"] < IG.PREVIEW_MAX_DIFF
+        return
+    with pytest.raises(IG.CropDetectedError, match="nicht das ganze Bild") as exc:
+        await adapter(page).publish_story(page, str(src), trace(page, tmp_path / "log"), size=STORY_SIZE,
+                                          source=str(src))  # fmt: skip
+    assert exc.value.code == "crop_detected" and exc.value.details["preview_diff"] > IG.PREVIEW_MAX_DIFF
+    assert sel not in page.clicks()
+    assert sum("vorschau-pr" in s for s in page.shots) == 2  # looked twice (the canvas may still be drawing)
+
+
+# --------------------------------------------------------------------------- highlight (desktop dialog, live 2026-12-17)
+TODAY = date(2026, 12, 17)
+# newest first: four stories from today (badge on the first only), then the archive
+BADGES = ["17\nDec\n2026", "", "", "", "9\nOct\n2026", "1\nOct", "", "31\nDec\n2025"]
+
+
+class HighlightPage(IgPage):
+    """The highlight dialog as seen live: name → „Next“ → story tiles (date badge on each day's first tile, a check
+    mark once chosen) → „Next“ → „Select Cover“ (the chosen stories, no upload) → „Done“; the profile lists the new
+    name in the highlight tray. ``sticky`` = a tile that does not take the click; ``extra`` = one more tile already
+    chosen; ``tag_ok=False`` = an older Device Agent; ``cover_upload`` = a dialog that does take an own cover."""
+
+    TILE = IG.STORY_TILE
+
+    def __init__(
+        self,
+        badges: list[str] = BADGES,
+        *,
+        sticky: int | None = None,
+        extra: int | None = None,
+        tag_ok: bool = True,
+        cover_upload: bool = False,
+        shows_name: bool = True,
+    ) -> None:
+        super().__init__()
+        self.badges = list(badges)
+        self.selected: set[int] = {extra} if extra is not None else set()
+        self.tagged: set[int] = set()
+        self.sticky, self.tag_ok, self.cover_upload, self.shows_name = sticky, tag_ok, cover_upload, shows_name
+        self.cover_choice: int | None = None
+        self.step = "closed"
+        self.pages = {PROFILE: self.profile}
+
+    def profile(self, p: IgPage) -> None:
+        p.add(IG.NEW_HIGHLIGHT[0], text="New", on_click=self.open_dialog)
+        names = ["Leistungen"] + (
+            [self.state["created"]["name"]] if self.state.get("created") and self.shows_name else []
         )
+        p.add(IG.HIGHLIGHT_ITEMS[0], texts=names)
 
-    assert IG.DIALOG_DONE[0] not in page.clicks() and not page.state.get("created")
+    def open_dialog(self, p: IgPage) -> None:
+        self.step = "name"
+        p.add(IG.HIGHLIGHT_NAME[0], attrs={"name": "highlightName", "aria-label": "Highlight Name"})
+        p.add(instagram.NEXT[0], text="Next", on_click=self.next)
+
+    def next(self, p: IgPage) -> None:
+        if self.step == "name" and p.els[IG.HIGHLIGHT_NAME[0]]["value"]:
+            self.state["name"] = p.els[IG.HIGHLIGHT_NAME[0]]["value"]
+            p.drop(IG.HIGHLIGHT_NAME[0])
+            p.add(self.TILE, count=len(self.badges), texts=self.badges)
+            self.step = "stories"
+        elif self.step == "stories" and self.selected:
+            p.drop(instagram.NEXT[0])
+            p.add(IG.COVER_STEP[0], text="Select Cover")
+            p.add(self.TILE, count=len(self.selected), texts=[""] * len(self.selected))
+            p.add(IG.DIALOG_DONE[0], text="Done", on_click=self.done)
+            if self.cover_upload:
+                p.add(IG.COVER_FILE_INPUT[0])
+            self.step = "cover"
+
+    def done(self, p: IgPage) -> None:
+        self.state["created"] = {
+            "name": self.state["name"],
+            "stories": sorted(self.selected),
+            "cover": self.cover_choice,
+        }
+        p.drop(IG.DIALOG_DONE[0], self.TILE, IG.COVER_STEP[0], IG.COVER_FILE_INPUT[0])
+        self.step = "closed"
+
+    async def _click(self, selector: str) -> None:
+        await super()._click(selector)
+        base, _, nth = selector.partition(" >> nth=")
+        if base == self.TILE and nth:
+            i = int(nth)
+            if self.step == "stories" and i != self.sticky:
+                self.selected ^= {i}
+            elif self.step == "cover":
+                self.cover_choice = i
+
+    async def count(self, selector: str) -> int:
+        if self.step == "stories" and selector == IG.selected_selector(self.TILE):
+            return len(self.selected)
+        if self.step == "stories" and selector == IG.selected_selector(f'[data-uptik="{IG.PICK_TAG}"]'):
+            return len(self.selected & self.tagged)
+        return await super().count(selector)
+
+    async def tag(self, selector: str, tag: str) -> int:
+        if not self.tag_ok:
+            raise RuntimeError("Unbekannte Operation 'tag'")
+        base, _, nth = selector.partition(" >> nth=")
+        assert base == self.TILE and tag == IG.PICK_TAG
+        self.tagged.add(int(nth))
+        return len(self.tagged)
+
+    def tile_clicks(self) -> list[int]:
+        return [int(c.partition(" >> nth=")[2]) for c in self.clicks() if c.startswith(f"{self.TILE} >> nth=")]
+
+
+async def make_highlight(page: HighlightPage, **kw: Any) -> dict[str, Any]:
+    args: dict[str, Any] = {"handle": "pje_systems", "name": "Projekte", "story_count": 1, "today": TODAY, **kw}
+    return await adapter(page).create_highlight(page, trace(page), **args)
+
+
+async def test_highlight_live_flow_name_then_todays_stories_skip_and_cover_story() -> None:
+    page = HighlightPage()
+
+    out = await make_highlight(page, story_count=2, skip_newest=1, cover_story_index=2)
+
+    assert out == {
+        "status": "created", "name": "Projekte", "stories": 2, "skip_newest": 1, "positions": [2, 3],
+        "today_available": 4, "cover": "story_2", "verified": True,
+    }  # fmt: skip
+    assert (IG.HIGHLIGHT_NAME[0], "Projekte") in page.typed()
+    assert page.state["created"] == {"name": "Projekte", "stories": [1, 2], "cover": 1}
+    assert page.tile_clicks() == [1, 2, 1]  # two stories, then the 2nd of them as cover
+
+
+async def test_highlight_name_field_has_no_placeholder() -> None:
+    """The live error of 2026-12-17: the selector looked for placeholder="Highlight name" – the field has none."""
+    assert IG.HIGHLIGHT_NAME[0] == 'div[role="dialog"] input[name="highlightName"]'
+    assert any('aria-label="Highlight Name"' in sel for sel in IG.HIGHLIGHT_NAME)
+    out = await make_highlight(HighlightPage())
+    assert out["positions"] == [1] and out["cover"] == "story_1"
+
+
+@pytest.mark.parametrize(("count", "skip"), [(5, 0), (2, 3), (1, 4)])
+async def test_highlight_never_reaches_into_the_archive(count: int, skip: int) -> None:
+    page = HighlightPage()
+
+    with pytest.raises(PermanentError, match="nur 4 Story/Storys von heute") as exc:
+        await make_highlight(page, story_count=count, skip_newest=skip)
+
+    assert exc.value.code == "not_enough_stories"
+    assert page.tile_clicks() == [] and ("press", "Escape") in page.actions
+    assert not page.state.get("created")
+
+
+async def test_highlight_without_stories_from_today_creates_nothing() -> None:
+    page = HighlightPage(["9\nOct\n2026", "", "1\nOct"])
+
+    with pytest.raises(PermanentError, match="Keine Story von heute") as exc:
+        await make_highlight(page)
+
+    assert exc.value.code == "no_stories_today" and page.tile_clicks() == [] and not page.state.get("created")
+
+
+@pytest.mark.parametrize("kw", [{"sticky": 1}, {"extra": 5}, {"extra": 0, "tag_ok": False}])
+async def test_highlight_selection_is_checked_before_saving(kw: dict[str, Any]) -> None:
+    page = HighlightPage(**kw)
+
+    with pytest.raises(PermanentError, match="markiert") as exc:
+        await make_highlight(page, story_count=2)
+
+    assert exc.value.code == "selection_mismatch"
+    assert not page.state.get("created") and IG.DIALOG_DONE[0] not in page.clicks()
+
+
+async def test_highlight_without_tag_support_still_checks_the_total() -> None:
+    page = HighlightPage(tag_ok=False)
+
+    out = await make_highlight(page, story_count=3)
+
+    assert out["positions"] == [1, 2, 3] and page.state["created"]["stories"] == [0, 1, 2]
+
+
+async def test_highlight_cover_image_the_web_lacks_is_reported_not_supported_but_created() -> None:
+    page = HighlightPage()
+
+    out = await make_highlight(page, cover_path="/img/cover.png")
+
+    assert out["status"] == "created" and out["verified"] is True
+    assert out["cover"] == "not_supported" and "Cover" in out["cover_note"]
+    assert page.state["created"]["name"] == "Projekte"
+    assert not any(a[0] in ("upload", "choose") for a in page.actions)
+
+
+async def test_highlight_cover_image_is_uploaded_where_the_dialog_takes_one() -> None:
+    page = HighlightPage(cover_upload=True)
+
+    out = await make_highlight(page, cover_path="/img/cover.png")
+
+    assert out["cover"] == "uploaded"
+    assert ("upload", IG.COVER_FILE_INPUT[0], ["/img/cover.png"]) in page.actions
+
+
+async def test_highlight_that_does_not_show_in_the_profile_fails() -> None:
+    page = HighlightPage(shows_name=False)
+
+    with pytest.raises(PermanentError, match="nicht im Profil gefunden") as exc:
+        await make_highlight(page)
+
+    assert exc.value.code == "unverified"
 
 
 async def test_highlight_without_new_entry_is_not_supported() -> None:
@@ -814,12 +1061,21 @@ async def test_highlight_without_new_entry_is_not_supported() -> None:
         await adapter(page).create_highlight(page, trace(page), handle="pje_systems", name="X", story_count=1)
 
 
-async def test_highlight_with_too_few_stories_creates_nothing() -> None:
-    page = highlight_page(stories=1)
-
-    with pytest.raises(PermanentError, match="nur 1 Storys"):
-        await adapter(page).create_highlight(page, trace(page), handle="pje_systems", name="X", story_count=3)
-    assert not page.state.get("created")
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("17\nDec\n2026", date(2026, 12, 17)),
+        ("9\nOct", date(2026, 10, 9)),
+        ("31\nDec\n2025", date(2025, 12, 31)),
+        ("17.\nDez.", date(2026, 12, 17)),
+        ("3. März 2026", date(2026, 3, 3)),
+        ("", None),
+        ("Neu", None),
+        ("31\nFeb", None),
+    ],
+)
+def test_story_date_badges(text: str, want: date | None) -> None:
+    assert IG.parse_story_date(text, TODAY) == want
 
 
 # --------------------------------------------------------------------------- profile edit
