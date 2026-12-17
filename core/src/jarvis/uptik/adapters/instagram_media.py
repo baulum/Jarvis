@@ -18,6 +18,7 @@ changes it often. A missing element names the step, the selectors and the page i
 
 from __future__ import annotations
 
+import contextlib
 import random
 import re
 from collections.abc import Sequence
@@ -88,12 +89,21 @@ ACCESSIBILITY = (
     'div[role="dialog"] span:text-is("Accessibility")',
     'div[role="dialog"] span:text-is("Barrierefreiheit")',
 )
-ALT_INPUT = (
-    'div[role="dialog"] input[placeholder*="alt text" i]',
-    'div[role="dialog"] input[placeholder*="Alternativtext" i]',
-    'div[role="dialog"] input[aria-label*="alt text" i]',
-    'div[role="dialog"] input[aria-label*="Alternativtext" i]',
+# The alt text fields (one per image, in display order, below „Accessibility/Barrierefreiheit“). Live finding of
+# 2026-12-17: a field *loses* its placeholder while it has focus and once it holds text (floating label), so
+# "placeholder >> nth=i" points at a different field after every click. The fields are therefore tagged once
+# (``data-uptik="alt"``, ``BrowserSession.tag``) while they are all idle, and addressed by that tag from then on.
+_ALT_WORDS = ("alt text", "alt-text", "alternativtext", "alternative text", "alternativer text")
+ALT_FIELDS = tuple(
+    f'div[role="dialog"] {tag}[{attr}*="{word}" i]'
+    for attr in ("placeholder", "aria-label")
+    for tag in ("input", "textarea")
+    for word in _ALT_WORDS
 )
+ALT_FIELD = ", ".join(ALT_FIELDS)
+ALT_TAG = "alt"
+ALT_TAGGED = f'div[role="dialog"] [data-uptik="{ALT_TAG}"]'
+ALT_SCROLL_ROUNDS = 8  # wheel steps over the side panel while looking for a field that is not rendered yet
 IMAGE_DONE = (
     'text="Your post has been shared."',
     'text="Your post has been shared"',
@@ -181,14 +191,26 @@ STORY_TRIGGER = (
     'button:has-text("Deine Story")',
 )
 STORY_FILE_INPUT = ('input[type="file"][accept*="image"]', 'input[type="file"]')
-STORY_SHARE = (
-    'button:has-text("Add to your story")',
-    'button:has-text("Zu deiner Story hinzufügen")',
-    'div[role="button"]:has-text("Add to your story")',
-    'div[role="button"]:has-text("Zu deiner Story hinzufügen")',
-    'button:has-text("Share to story")',
-    'button:has-text("In deiner Story teilen")',
+# The story editor of the mobile web view (live 2026-12-17): a white pill at the bottom with the profile picture and
+# „Share story“ (German UI: „Story teilen“); older/other variants say „Add to your story“. Never „Your story“ /
+# „Deine Story“: that is the story tray entry of the feed (``STORY_TRIGGER``), not the share button.
+_STORY_SHARE_LABELS = (
+    "Share story",
+    "Story teilen",
+    "Add to your story",
+    "Zu deiner Story hinzufügen",
+    "Share to story",
+    "In deiner Story teilen",
 )
+STORY_SHARE = (
+    *(f'div[role="button"]:has(span:text-is("{t}"))' for t in _STORY_SHARE_LABELS[:2]),
+    *(f'button:has-text("{t}")' for t in _STORY_SHARE_LABELS),
+    *(f'div[role="button"]:has-text("{t}")' for t in _STORY_SHARE_LABELS),
+    *(f'[role="button"][aria-label="{t}"]' for t in _STORY_SHARE_LABELS[:4]),
+    *(f'span:text-is("{t}")' for t in _STORY_SHARE_LABELS[:4]),
+)
+# The chosen picture is on screen (the share pill can show before the preview has loaded).
+STORY_PREVIEW = ('img[src^="blob:"]', 'img[src^="data:"]', "canvas", "video")
 STORY_DONE = (
     'text="Your story has been shared."',
     'text="Added to your story"',
@@ -461,24 +483,119 @@ class InstagramAdapter(InstagramReelsAdapter):
         await self.safe_click(s, opt, "Original-Seitenverhältnis")
         await self.pause(s, 800)
 
-    async def set_alt_texts(self, s: BrowserSession, alts: list[str], images: int) -> None:
+    # ------------------------------------------------------------------ alt texts
+    async def count_alt_fields(self, s: BrowserSession, state: dict[str, Any]) -> int:
+        """Tag the alt text fields that are rendered now and return how many carry the tag. Without ``tag`` (an
+        older Device Agent) the plain match count of the untagged selector is returned (``state["tagless"]``)."""
+        if not state.get("tagless"):
+            try:
+                return int(await s.tag(ALT_FIELD, ALT_TAG))
+            except (ManualReviewError, ForbiddenClickError):
+                raise
+            except Exception:
+                state["tagless"] = True
+        return await s.count(ALT_FIELD)
+
+    async def scroll_panel(self, s: BrowserSession, anchor: str) -> None:
+        """Bring more of the dialog's side panel into view: the last known field (or the „Accessibility“ row) into
+        view, then one wheel step over it – a virtualised panel renders the next rows only after that."""
+        for op in ("scroll_into_view", "wheel"):
+            try:
+                if op == "scroll_into_view":
+                    await s.scroll_into_view(anchor)
+                else:
+                    await s.wheel(anchor, 400)
+            except Exception:  # noqa: S112 - scrolling is best effort; the next count tells whether it helped
+                continue
+        await self.pause(s, 500)
+
+    async def open_alt_section(self, s: BrowserSession, state: dict[str, Any]) -> int:
+        """Expand „Accessibility/Barrierefreiheit“ (only if no field is visible yet – a second click would close it)
+        and return the number of alt text fields found. 0 = section or fields not found."""
+        n = await self.count_alt_fields(s, state)
+        if n:
+            return n
         acc = await self.first(s, ACCESSIBILITY, 15_000)
         if acc is None:
-            raise PermanentError(
-                f"{self.label}: „Barrierefreiheit“ nicht gefunden – Alt-Texte nicht setzbar, nichts veröffentlicht"
-            )
-        await self.safe_click(s, acc, "Barrierefreiheit")
-        await self.pause(s, 800)
-        base = await self.first(s, ALT_INPUT, 10_000)
-        if base is None:
-            raise PermanentError(f"{self.label}: Alt-Text-Felder nicht gefunden – nichts veröffentlicht")
-        n = await s.count(base)
-        if n < images:
-            raise PermanentError(f"{self.label}: nur {n} Alt-Text-Felder für {images} Bilder – nichts veröffentlicht")
-        for i, alt in enumerate(alts[:images]):
-            if alt:
-                await self.safe_type(s, f"{base} >> nth={i}", alt, f"Alt-Text Bild {i + 1}")
-                await self.pause(s, 400)
+            return 0
+        for _ in range(2):
+            await self.scroll_panel(s, acc)
+            await self.safe_click(s, acc, "Barrierefreiheit")
+            await self.pause(s, 800)
+            for _ in range(3):
+                n = await self.count_alt_fields(s, state)
+                if n:
+                    return n
+                await self.scroll_panel(s, acc)
+        return 0
+
+    async def alt_field(self, s: BrowserSession, i: int, state: dict[str, Any]) -> str | None:
+        """The selector of image ``i``'s field (0-based), scrolling the panel until it is rendered; None if never.
+
+        Tagged: ``[data-uptik="alt"] >> nth=i`` – stable whatever the field shows. Untagged fallback: only empty,
+        unfocused fields match the placeholder, so the index is the number of earlier fields still empty."""
+        for _ in range(ALT_SCROLL_ROUNDS + 1):
+            n = await self.count_alt_fields(s, state)
+            if state.get("tagless"):
+                k = sum(1 for j in range(i) if j not in state["filled"])
+                if n > k:
+                    return f"{ALT_FIELD} >> nth={k}"
+            elif n > i:
+                return f"{ALT_TAGGED} >> nth={i}"
+            last = f"{ALT_TAGGED if not state.get('tagless') else ALT_FIELD} >> nth={n - 1}" if n else ""
+            await self.scroll_panel(s, last or (await self.first(s, ACCESSIBILITY, 1_000) or 'div[role="dialog"]'))
+        return None
+
+    async def fill_alt(self, s: BrowserSession, i: int, alt: str, state: dict[str, Any]) -> bool:
+        """Fill image ``i``'s field with ``fill()`` (one resolution of the selector, no click that moves focus) and
+        read it back. False if the field cannot be found or does not hold the text afterwards."""
+        sel = await self.alt_field(s, i, state)
+        if sel is None:
+            return False
+        await self.check_field(s, sel, f"Alt-Text Bild {i + 1}")
+        with contextlib.suppress(Exception):
+            await s.scroll_into_view(sel)
+        if state.get("tagless"):
+            before = await s.count(ALT_FIELD)
+            if (await s.input_value(sel) or "").strip():
+                return False  # not an empty field: the fallback index no longer fits the page
+            await s.fill(sel, alt)
+            await self.pause(s, 400)
+            if await s.count(ALT_FIELD) != before - 1:  # the filled field left the "empty" set – else unsure
+                return False
+            state["filled"].add(i)
+            return True
+        if (await s.input_value(sel) or "").strip() != alt:  # fill() replaces whatever the field held
+            await s.fill(sel, alt)
+            await self.pause(s, 400)
+        ok = (await s.input_value(sel) or "").strip() == alt.strip()
+        if ok:
+            state["filled"].add(i)
+        return ok
+
+    async def set_alt_texts(self, s: BrowserSession, alts: list[str], images: int) -> list[int]:
+        """Set the alt text of every image that has one; returns the image numbers (1-based) whose alt text could
+        not be set. Never raises for a missing field – the post goes out and the caller reports the gap; a
+        roadblock or a forbidden target still stops the flow (before „Teilen“, so nothing is half published)."""
+        wanted = [i for i, a in enumerate(alts[:images]) if a]
+        if not wanted:
+            return []
+        state: dict[str, Any] = {"filled": set()}
+        if not await self.open_alt_section(s, state):
+            await self.guard(s)
+            return [i + 1 for i in wanted]
+        missing: list[int] = []
+        for i in wanted:
+            try:
+                ok = await self.fill_alt(s, i, alts[i], state)
+            except (ManualReviewError, ForbiddenClickError):
+                raise
+            except Exception:
+                await self.guard(s)
+                ok = False
+            if not ok:
+                missing.append(i + 1)
+        return missing
 
     async def publish_images(self, s: BrowserSession, job: PublishJob, on_stage: StageFn) -> PublishResult:
         tr: StepTrace = job.trace or StepTrace(s, None)
@@ -510,9 +627,10 @@ class InstagramAdapter(InstagramReelsAdapter):
         await on_stage("details")
         await self.replace_text(s, CAPTION, job.content.text(), "Bildunterschrift")
         await tr.step("Bildunterschrift")
+        alt_missing: list[int] = []
         if any(a.strip() for a in job.alt_texts):
-            await self.set_alt_texts(s, [a.strip() for a in job.alt_texts], len(paths))
-            await tr.step("Alt-Texte")
+            alt_missing = await self.set_alt_texts(s, [a.strip() for a in job.alt_texts], len(paths))
+            await tr.step(f"Alt-Texte (fehlen: {alt_missing})" if alt_missing else "Alt-Texte")
         await self.advanced_settings(s, job.content.options)
         share = await self.need(s, SHARE, "Teilen-Knopf", 30_000)
         await self.check_target(s, share, "Teilen")
@@ -521,7 +639,13 @@ class InstagramAdapter(InstagramReelsAdapter):
         if not await self.wait_confirmed(s, IMAGE_DONE, (), 300_000):
             raise RetryableError("Instagram hat die Veröffentlichung nicht bestätigt", code="unconfirmed")
         await tr.step("geteilt")
-        return await self.after_publish(s, job, handle, before, tr)
+        result = await self.after_publish(s, job, handle, before, tr)
+        if alt_missing:  # the post is out; the gap is reported, not hidden
+            warning = f"alt_text_missing: {alt_missing}"
+            result.details["alt_text_missing"] = alt_missing
+            result.details.setdefault("warnings", []).append(warning)
+            result.note = "; ".join(x for x in (warning, result.note) if x)
+        return result
 
     async def after_publish(
         self, s: BrowserSession, job: PublishJob, handle: str, before: list[dict[str, Any]], tr: StepTrace
@@ -664,16 +788,36 @@ class InstagramAdapter(InstagramReelsAdapter):
             )
         await self.pause(s, 3_000)
         await self.guard(s)
+        await self.first(s, STORY_PREVIEW, 15_000)  # best effort: let the preview load before sharing
         await tr.step("Story-Bild gewählt")
-        share = await self.need(s, STORY_SHARE, "„Zu deiner Story hinzufügen“", 60_000)
-        await self.check_target(s, share, "Zu deiner Story hinzufügen")
+        share = await self.need(s, STORY_SHARE, "„Story teilen“ (Share story)", 60_000)
+        await self.check_target(s, share, "Story teilen")
         await tr.step("vor dem Teilen")
-        await self.mouse_click(s, share, "Zu deiner Story hinzufügen")
-        confirmed = await self.wait_confirmed(s, STORY_DONE, (), 60_000)
-        if not confirmed:  # the editor closed and the page is back on the feed: the upload went through
-            confirmed = not await s.exists(share) and "/create/" not in await s.url()
-        await tr.step("geteilt" if confirmed else "unbestätigt")
-        return {"status": "published" if confirmed else "unconfirmed"}
+        await self.mouse_click(s, share, "Story teilen")
+        how = await self.story_confirmed(s, share, 90_000)
+        await tr.step(f"geteilt ({how})" if how else "unbestätigt")
+        if not how:
+            raise PermanentError(
+                f"{self.label}: Story nach „Teilen“ nicht bestätigt – keine Meldung, der Editor blieb offen. Bitte im "
+                "Profil prüfen, bevor erneut geteilt wird",
+                code="unconfirmed",
+            )
+        return {"status": "published", "confirmed_by": how}
+
+    async def story_confirmed(self, s: BrowserSession, share: str, timeout_ms: int) -> str:
+        """How the story was confirmed: "message" (Instagram's toast) or "redirect" (the editor closed and the page
+        left /create/story/ – Instagram's normal way back to the feed with the new story ring); "" if neither."""
+        deadline = self.now() + timeout_ms / 1000
+        while True:
+            await self.guard(s)
+            for sel in STORY_DONE:
+                if await s.exists(sel):
+                    return "message"
+            if "/create/" not in await s.url() and not await s.exists(share):
+                return "redirect"
+            if self.now() >= deadline:
+                return ""
+            await s.wait(self.poll_ms)
 
     # ------------------------------------------------------------------ highlight
     async def create_highlight(

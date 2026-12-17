@@ -68,7 +68,8 @@ async def test_carousel_publish_now_through_approval_and_queue(uptik: SimpleName
     ig_actions = [a for a in uptik.web.actions if a[0] == "instagram_reels"]
     assert ("instagram_reels", "upload_files", [str(p) for p in slides]) in ig_actions  # order kept, one call
     typed = [a[3] for a in ig_actions if a[1] == "insert_text"]
-    assert "Relaunch\n\n#webdesign" in typed and "Titelfolie" in typed and "Kontakt" in typed
+    filled = [a[3] for a in ig_actions if a[1] == "fill"]
+    assert "Relaunch\n\n#webdesign" in typed and filled == ["Titelfolie", "Kontakt"]
     assert not any(a[1] == "upload" for a in ig_actions)  # never the single-video upload
     # the fake page has no grid: no guessed URL and no pin – said in the post's events, the post stays published
     events = await uptik.svc.store.events(post["id"])

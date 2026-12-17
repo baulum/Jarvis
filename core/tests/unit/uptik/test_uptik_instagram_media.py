@@ -22,6 +22,7 @@ from jarvis.uptik.model import (
     PermanentError,
     PostContent,
     PublishJob,
+    UptikError,
 )
 from jarvis.uptik.trace import StepTrace
 
@@ -222,8 +223,136 @@ def post_builder(page: IgPage, *, with_archive: bool = True, archive_text: str =
 
 
 # --------------------------------------------------------------------------- carousel
-def carousel_page(*, alt_fields: int = 3, with_input: bool = True) -> IgPage:
-    page = IgPage()
+class AltPage(IgPage):
+    """``IgPage`` plus the alt text fields of the create dialog, modelled on the live page of 2026-12-17:
+
+    * a field matches its placeholder selector only while it is empty *and* unfocused (floating label) – the cause
+      of the live error, where "placeholder >> nth=i" moved on after every click;
+    * ``rendered`` fields exist at first, one more appears per scroll/wheel step (virtualised side panel);
+    * clicking „Accessibility“ toggles the section (a second click closes it again);
+    * ``stuck`` fields (0-based) refuse text; ``tag_ok=False`` is an older Device Agent without ``tag``.
+    """
+
+    def __init__(
+        self,
+        *,
+        fields: int,
+        sel: str = IG.ALT_FIELDS[0],
+        rendered: int | None = None,
+        stuck: tuple[int, ...] = (),
+        tag_ok: bool = True,
+    ) -> None:
+        super().__init__()
+        assert sel in IG.ALT_FIELDS
+        self.alt: list[dict[str, Any]] = [
+            {"sel": sel, "value": "", "focused": False, "tag": None, "stuck": i in stuck} for i in range(fields)
+        ]
+        self.rendered = fields if rendered is None else rendered
+        self.alt_open = False
+        self.tag_ok = tag_ok
+        self.scrolls = 0
+
+    def toggle_alt(self) -> None:
+        self.alt_open = not self.alt_open
+
+    def _visible(self) -> list[dict[str, Any]]:
+        return self.alt[: self.rendered] if self.alt_open else []
+
+    def _alt(self, sel: str) -> list[dict[str, Any]] | None:
+        base, _, nth = sel.partition(" >> nth=")
+        if base == IG.ALT_FIELD:
+            cands = [f for f in self._visible() if f["sel"] in IG.ALT_FIELDS and not f["value"] and not f["focused"]]
+        elif base == IG.ALT_TAGGED:
+            cands = [f for f in self._visible() if f["tag"] == IG.ALT_TAG]
+        else:
+            return None
+        if nth:
+            return cands[int(nth) : int(nth) + 1]
+        return cands[:1]
+
+    def alt_values(self) -> list[str]:
+        return [f["value"] for f in self.alt]
+
+    async def exists(self, selector: str) -> bool:
+        hit = self._alt(selector)
+        return bool(hit) if hit is not None else await super().exists(selector)
+
+    async def count(self, selector: str) -> int:
+        if selector == IG.ALT_FIELD:
+            return sum(1 for f in self._visible() if not f["value"] and not f["focused"])
+        if selector == IG.ALT_TAGGED:
+            return sum(1 for f in self._visible() if f["tag"] == IG.ALT_TAG)
+        return await super().count(selector)
+
+    async def attr(self, selector: str, name: str) -> str | None:
+        if self._alt(selector) is not None:
+            return {"placeholder": "Alternativtext" if "alternativ" in self.alt[0]["sel"] else "Alt text"}.get(name)
+        return await super().attr(selector, name)
+
+    async def input_value(self, selector: str) -> str | None:
+        hit = self._alt(selector)
+        if hit is not None:
+            return hit[0]["value"] if hit else None
+        return await super().input_value(selector)
+
+    def _focus(self, field: dict[str, Any] | None) -> None:
+        for f in self.alt:
+            f["focused"] = f is field
+
+    async def fill(self, selector: str, value: str) -> None:
+        hit = self._alt(selector)
+        if hit is None:
+            return await super().fill(selector, value)
+        assert hit, f"fill on a missing alt field: {selector}"
+        self.actions.append(("fill", selector, value))
+        self._focus(hit[0])
+        if not hit[0]["stuck"]:
+            hit[0]["value"] = value
+
+    async def _click(self, selector: str) -> None:
+        hit = self._alt(selector)
+        if hit is None:
+            self._focus(None)
+            return await super()._click(selector)
+        assert hit, f"click on a missing alt field: {selector}"
+        self.actions.append(("click", selector))
+        self._focus(hit[0])
+
+    async def insert_text(self, selector: str, value: str) -> None:
+        if self._alt(selector) is not None:
+            raise AssertionError("alt texts are filled, never typed after a click")
+        await super().insert_text(selector, value)
+
+    async def tag(self, selector: str, tag: str) -> int:
+        if not self.tag_ok:
+            raise PermanentError("Gerät: Unbekannte Operation 'tag'")
+        assert selector == IG.ALT_FIELD
+        for f in self._visible():
+            if f["tag"] is None and not f["value"] and not f["focused"]:
+                f["tag"] = tag
+        return sum(1 for f in self._visible() if f["tag"] == tag)
+
+    async def scroll_into_view(self, selector: str) -> None:
+        self._more()
+
+    async def wheel(self, selector: str, dy: int) -> None:
+        self._more()
+
+    def _more(self) -> None:
+        if self.alt_open and self.rendered < len(self.alt):
+            self.scrolls += 1
+            self.rendered += 1
+
+
+def carousel_page(
+    *,
+    alt_fields: int = 3,
+    with_input: bool = True,
+    with_accessibility: bool = True,
+    with_share: bool = True,
+    **alt_kw: Any,
+) -> AltPage:
+    page = AltPage(fields=alt_fields, **alt_kw)
 
     def share(p: IgPage) -> None:
         p.state["shared"] = True
@@ -238,28 +367,36 @@ def carousel_page(*, alt_fields: int = 3, with_input: bool = True) -> IgPage:
         p.add(IG.CROP_BUTTON[0], on_click=lambda q: q.add(IG.CROP_ORIGINAL[0], text="Original"))
         p.add(instagram.NEXT[0], text="Next")
         p.add(instagram.CAPTION[0])
-        p.add(IG.ACCESSIBILITY[0], text="Accessibility", on_click=lambda q: q.add(IG.ALT_INPUT[0], count=alt_fields))
-        p.add(instagram.SHARE[0], text="Share", on_click=share)
+        if with_accessibility:
+            p.add(IG.ACCESSIBILITY[0], text="Accessibility", on_click=lambda q: page.toggle_alt())
+        if with_share:
+            p.add(instagram.SHARE[0], text="Share", on_click=share)
 
     def home(p: IgPage) -> None:
+        page.alt_open = False
         p.add(instagram.CREATE[0], on_click=lambda q: q.add(instagram.CREATE_POST[0], text="Post", on_click=dialog))
 
     page.pages = {HOME: home, PROFILE: profile_builder, NEW_POST: post_builder}
     return page
 
 
-def carousel_job(**options: Any) -> PublishJob:
+def carousel_job(images: list[str] | None = None, alts: list[str] | None = None, **options: Any) -> PublishJob:
+    imgs = list(images or IMAGES)
     return PublishJob(
         post_id="post-1",
         account_id="acct-1",
         platform="instagram_reels",
-        video_path=IMAGES[0],
+        video_path=imgs[0],
         content=PostContent(caption="Website-Relaunch in 3 Schritten", hashtags=["#webdesign"], options=options),
         handle="pje_systems",
         media_type="carousel",
-        media_paths=list(IMAGES),
-        alt_texts=["Titelfolie mit Logo", "", "Kontakt: pje-systems.de"],
+        media_paths=imgs,
+        alt_texts=list(alts if alts is not None else ["Titelfolie mit Logo", "", "Kontakt: pje-systems.de"]),
     )
+
+
+def many(n: int) -> tuple[list[str], list[str]]:
+    return [f"/img/slide-{i + 1:02}.png" for i in range(n)], [f"Alt-Text für Folie {i + 1}" for i in range(n)]
 
 
 async def run_publish(page: IgPage, job: PublishJob, tmp_path: Any = None) -> tuple[Any, list[str]]:
@@ -280,18 +417,119 @@ async def test_carousel_uploads_in_order_sets_crop_alt_texts_and_pins(tmp_path: 
 
     assert ("upload", IG.IMAGE_FILE_INPUT[0], IMAGES) in page.actions  # one set_input_files, display order
     assert IG.CROP_ORIGINAL[0] in page.clicks()  # never the 1:1 default crop
-    typed = page.typed()
-    assert (instagram.CAPTION[0], "Website-Relaunch in 3 Schritten\n\n#webdesign") in typed
-    assert (f"{IG.ALT_INPUT[0]} >> nth=0", "Titelfolie mit Logo") in typed
-    assert (f"{IG.ALT_INPUT[0]} >> nth=2", "Kontakt: pje-systems.de") in typed
-    assert not any(sel.endswith("nth=1") for sel, _ in typed)  # empty alt text: field left alone
+    assert (instagram.CAPTION[0], "Website-Relaunch in 3 Schritten\n\n#webdesign") in page.typed()
+    assert page.alt_values() == ["Titelfolie mit Logo", "", "Kontakt: pje-systems.de"]  # empty alt: field left alone
     assert stages == ["uploading", "details", "submitting"]
     assert result.url == NEW_POST  # found as the new entry of the profile grid
     assert result.details["pin"] == {"status": "pinned", "url": NEW_POST, "verified": True}
     assert page.state["pinned"] and not page.state.get("deleted")
     assert DELETE_BUTTON not in page.clicks()
-    assert result.note == "" and result.roadblock is None
+    assert result.note == "" and result.roadblock is None and "alt_text_missing" not in result.details
     assert len(page.shots) >= 8  # a screenshot after each step
+
+
+@pytest.mark.parametrize("n", [5, 6])
+async def test_carousel_alt_texts_land_in_their_own_field_although_placeholders_vanish(n: int) -> None:
+    """The live error of 2026-12-17 (5 images): text 1 ended in field 2, text 2 in field 4, field 3 timed out."""
+    page = carousel_page(alt_fields=n)
+    images, alts = many(n)
+
+    result, _ = await run_publish(page, carousel_job(images, alts))
+
+    assert page.alt_values() == alts
+    assert page.state.get("shared") and result.note == ""
+    fills = [a for a in page.actions if a[0] == "fill"]
+    assert [a[1] for a in fills] == [f"{IG.ALT_TAGGED} >> nth={i}" for i in range(n)]
+    assert not any(a[0] == "click" and IG.ALT_TAGGED in a[1] for a in page.actions)  # fill(), no focus-moving click
+
+
+async def test_carousel_alt_fields_that_render_only_after_scrolling_textarea_german() -> None:
+    sel = 'div[role="dialog"] textarea[placeholder*="alternativtext" i]'
+    page = carousel_page(alt_fields=6, sel=sel, rendered=2)
+    images, alts = many(6)
+
+    result, _ = await run_publish(page, carousel_job(images, alts))
+
+    assert page.alt_values() == alts
+    assert page.scrolls >= 4  # fields 3–6 appeared only after scrolling the side panel
+    assert page.state.get("shared") and "alt_text_missing" not in result.details
+
+
+async def test_open_accessibility_section_is_not_clicked_shut() -> None:
+    page = carousel_page(alt_fields=3)
+    page.pages[HOME] = lambda p: p.add(
+        instagram.CREATE[0],
+        on_click=lambda q: q.add(instagram.CREATE_POST[0], text="Post", on_click=_dialog_with_open_section),
+    )
+
+    def _dialog_with_open_section(p: IgPage) -> None:
+        page.alt_open = True
+        p.add('div[role="dialog"]')
+        p.add(IG.IMAGE_FILE_INPUT[0])
+        p.add(IG.CROP_BUTTON[0], on_click=lambda q: q.add(IG.CROP_ORIGINAL[0], text="Original"))
+        p.add(instagram.NEXT[0], text="Next")
+        p.add(instagram.CAPTION[0])
+        p.add(IG.ACCESSIBILITY[0], text="Accessibility", on_click=lambda q: page.toggle_alt())
+        p.add(instagram.SHARE[0], text="Share", on_click=lambda q: q.state.__setitem__("shared", True) or q.add(
+            IG.IMAGE_DONE[0]))  # fmt: skip
+
+    await run_publish(page, carousel_job())
+
+    assert IG.ACCESSIBILITY[0] not in page.clicks()
+    assert page.alt_values() == ["Titelfolie mit Logo", "", "Kontakt: pje-systems.de"]
+
+
+async def test_carousel_without_tag_support_falls_back_to_the_empty_field_index() -> None:
+    page = carousel_page(alt_fields=5, tag_ok=False)
+    images, alts = many(5)
+    alts[1] = ""  # an image without alt text stays an empty field – later indices must account for it
+
+    result, _ = await run_publish(page, carousel_job(images, alts))
+
+    assert page.alt_values() == alts
+    assert "alt_text_missing" not in result.details
+
+
+async def test_alt_text_that_cannot_be_set_is_reported_and_the_post_still_goes_out() -> None:
+    page = carousel_page(alt_fields=5, stuck=(2,))
+    images, alts = many(5)
+
+    result, _ = await run_publish(page, carousel_job(images, alts))
+
+    assert page.state.get("shared")
+    assert page.alt_values() == [alts[0], alts[1], "", alts[3], alts[4]]  # the others were still set
+    assert result.details["alt_text_missing"] == [3]
+    assert result.details["warnings"] == ["alt_text_missing: [3]"]
+    assert result.note.startswith("alt_text_missing: [3]")
+
+
+async def test_fewer_alt_fields_than_images_publishes_with_warning() -> None:
+    page = carousel_page(alt_fields=2)
+
+    result, _ = await run_publish(page, carousel_job())
+
+    assert page.state.get("shared")
+    assert page.alt_values() == ["Titelfolie mit Logo", ""]
+    assert result.details["alt_text_missing"] == [3]
+
+
+async def test_no_accessibility_section_publishes_with_all_alt_texts_missing() -> None:
+    page = carousel_page(with_accessibility=False)
+
+    result, _ = await run_publish(page, carousel_job())
+
+    assert page.state.get("shared")
+    assert result.details["alt_text_missing"] == [1, 3]
+
+
+async def test_error_before_share_publishes_nothing() -> None:
+    page = carousel_page(with_share=False)
+
+    with pytest.raises(UptikError, match="Teilen-Knopf nicht gefunden"):
+        await run_publish(page, carousel_job())
+
+    assert not page.state.get("shared")
+    assert not any(a[0] == "click" and a[1] in instagram.SHARE for a in page.actions)
 
 
 async def test_carousel_without_hidden_input_uses_the_file_chooser() -> None:
@@ -301,16 +539,6 @@ async def test_carousel_without_hidden_input_uses_the_file_chooser() -> None:
 
     assert ("choose", IG.SELECT_FROM_COMPUTER[0], IMAGES) in page.actions
     assert result.url == NEW_POST and "pin" not in result.details
-
-
-async def test_missing_alt_text_fields_stop_before_share() -> None:
-    page = carousel_page(alt_fields=2)
-
-    with pytest.raises(PermanentError, match="nur 2 Alt-Text-Felder für 3 Bilder"):
-        await run_publish(page, carousel_job())
-
-    assert instagram.SHARE[0] not in page.clicks()
-    assert not page.state.get("shared")
 
 
 async def test_failed_pin_never_fails_the_published_post() -> None:
@@ -442,9 +670,71 @@ async def test_story_through_the_story_entry_and_file_chooser() -> None:
 
     out = await adapter(page).publish_story(page, "/img/story.png", trace(page))
 
-    assert out == {"status": "published"}
+    assert out == {"status": "published", "confirmed_by": "message"}
     assert ("choose", trigger, ["/img/story.png"]) in page.actions
     assert IG.STORY_SHARE[0] in page.clicks()
+
+
+def story_url_page(share_sel: str, *, share_text: str = "Share story", redirect: bool = True) -> IgPage:
+    """/create/story/ as seen live on 2026-12-17: the home page offers no story entry, the editor shows the picture
+    and a white pill „Share story“; sharing leads back to the feed."""
+    page = IgPage()
+
+    def shared(p: IgPage) -> None:
+        if redirect:
+            p.state["story"] = True
+            p.address = HOME
+            p.drop(share_sel)
+
+    def editor(p: IgPage) -> None:
+        p.add('img[src^="blob:"]')
+        p.add(share_sel, text=share_text, on_click=shared)
+
+    page.pages = {
+        HOME: lambda p: None,
+        IG.STORY_URL: lambda p: p.add(IG.STORY_FILE_INPUT[0], on_upload=editor),
+    }
+    return page
+
+
+@pytest.mark.parametrize(
+    ("sel", "text"),
+    [
+        ('div[role="button"]:has(span:text-is("Share story"))', "Share story"),
+        ('div[role="button"]:has(span:text-is("Story teilen"))', "Story teilen"),
+        ('button:has-text("Share story")', "Share story"),
+        ('div[role="button"]:has-text("Story teilen")', "Story teilen"),
+        ('[role="button"][aria-label="Share story"]', ""),
+        ('span:text-is("Share story")', "Share story"),
+        ('button:has-text("Add to your story")', "Add to your story"),
+    ],
+)
+async def test_story_share_button_variants_and_redirect_confirmation(sel: str, text: str) -> None:
+    assert sel in IG.STORY_SHARE
+    page = story_url_page(sel, share_text=text)
+
+    out = await adapter(page).publish_story(page, "/img/story.png", trace(page))
+
+    assert out == {"status": "published", "confirmed_by": "redirect"}
+    assert ("upload", IG.STORY_FILE_INPUT[0], ["/img/story.png"]) in page.actions
+    assert sel in page.clicks() and page.state["story"]
+
+
+def test_story_share_never_targets_the_feed_story_tray() -> None:
+    joined = " ".join(IG.STORY_SHARE).lower()
+    assert '"your story"' not in joined and '"deine story"' not in joined
+    assert not set(IG.STORY_SHARE) & set(IG.STORY_TRIGGER)
+
+
+async def test_story_that_is_not_confirmed_fails() -> None:
+    sel = IG.STORY_SHARE[0]
+    page = story_url_page(sel, redirect=False)  # the click changes nothing: editor stays open, no message
+
+    with pytest.raises(PermanentError, match="nicht bestätigt") as exc:
+        await adapter(page).publish_story(page, "/img/story.png", trace(page))
+
+    assert exc.value.code == "unconfirmed"
+    assert page.clicks().count(sel) == 1  # clicked once, never again on its own
 
 
 async def test_story_without_any_entry_is_not_supported() -> None:
@@ -632,18 +922,18 @@ async def test_snapshot_reads_everything_and_touches_nothing(tmp_path: Any) -> N
 
 # --------------------------------------------------------------------------- the step log
 async def test_trace_failure_has_step_screenshot_and_scrubbed_dom(tmp_path: Any) -> None:
-    page = carousel_page(alt_fields=1)
+    page = carousel_page(with_share=False)
     job = carousel_job()
     job.trace = StepTrace(page, tmp_path)
 
     async def on_stage(_: str) -> None:
         return None
 
-    with pytest.raises(PermanentError) as exc:
+    with pytest.raises(UptikError) as exc:
         await adapter(page).publish(page, job, on_stage)
     info = await job.trace.failure(exc.value)
 
-    assert info["step"] == "Bildunterschrift"  # the last step that completed before the alt texts
+    assert info["step"] == "Alt-Texte"  # the last step that completed before the missing share button
     assert info["screenshot"] and info["screenshot"].endswith(".png")
     assert "<script" not in info["dom_excerpt"] and "Teilen" in info["dom_excerpt"]
 

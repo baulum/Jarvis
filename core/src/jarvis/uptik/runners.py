@@ -2,10 +2,11 @@
 computer through the Jarvis Device Agent, action ``browser.session``).
 
 Both hand the platform adapters the same small ``BrowserSession`` interface – declarative steps only (go to, click,
-fill, insert text, press a key, choose files, wait, read visible text / attributes / input values, take a screenshot),
-no script evaluation, no DOM edits. The browser is the installed Google Chrome where there is one (else Playwright's
-Chromium/Edge) with its defaults: no stealth plugins, no changed fingerprint, no proxies, the automation flag stays
-visible.
+fill, insert text, press a key, choose files, wait, scroll, read visible text / attributes / input values, take a
+screenshot), no caller-supplied script evaluation. The only DOM edit is ``tag``: one fixed script that sets a
+``data-uptik`` marker attribute on matched elements so a flow can address them stably. The browser is the installed
+Google Chrome where there is one (else Playwright's Chromium/Edge) with its defaults: no stealth plugins, no changed
+fingerprint, no proxies, the automation flag stays visible.
 
 One deliberate exception, asked for by Sir: ``open(..., mobile=True)`` gives the context a phone profile (iPhone
 viewport, mobile user agent, touch) – instagram.com offers stories and some profile actions only in its mobile web
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
 import sys
 from abc import ABC, abstractmethod
@@ -95,6 +97,27 @@ class BrowserSession(Protocol):
     async def screenshot(self, path: str) -> str | None:
         """PNG of the visible page at ``path`` (on the Core host); None where not possible."""
         ...
+
+    async def tag(self, selector: str, tag: str) -> int:
+        """Give every match of ``selector`` that has no ``data-uptik`` attribute yet ``data-uptik="<tag>"`` and
+        return how many elements carry that tag now – a handle on fields whose own attributes change while they are
+        used (Instagram's alt text fields drop their placeholder on focus)."""
+        ...
+
+    async def scroll_into_view(self, selector: str) -> None:
+        """Scroll the first match into view if it is not (best effort, never raises for a missing element)."""
+        ...
+
+    async def wheel(self, selector: str, dy: int) -> None:
+        """Move the mouse over the first match and turn the wheel by ``dy`` pixels (scrolls the container under the
+        pointer – a virtualised list renders its next rows); best effort."""
+        ...
+
+
+TAG_RE = re.compile(r"^[a-z0-9-]{1,24}$")
+TAG_SCRIPT = (
+    "(els, t) => { for (const e of els) { if (!e.hasAttribute('data-uptik')) e.setAttribute('data-uptik', t); } }"
+)
 
 
 class Runner(ABC):
@@ -285,6 +308,28 @@ class _PlaywrightSession:
             return None
         return path
 
+    async def tag(self, selector: str, tag: str) -> int:
+        if not TAG_RE.match(tag):
+            raise ValueError("tag: nur a-z, 0-9, -")
+        await self.page.locator(selector).evaluate_all(TAG_SCRIPT, tag)
+        return int(await self.page.locator(f'[data-uptik="{tag}"]').count())
+
+    async def scroll_into_view(self, selector: str) -> None:
+        try:
+            await self.page.locator(selector).first.scroll_into_view_if_needed(timeout=5_000)
+        except Exception:  # noqa: S110 - best effort
+            pass
+
+    async def wheel(self, selector: str, dy: int) -> None:
+        try:
+            box = await self.page.locator(selector).first.bounding_box(timeout=3_000)
+        except Exception:
+            return
+        if not box:
+            return
+        await self.page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, steps=2)
+        await self.page.mouse.wheel(0, max(-2_000, min(2_000, int(dy))))
+
     async def close(self) -> None:
         for closer in (self._context.close, self._browser.close, self._pw.stop):
             try:
@@ -433,6 +478,16 @@ class _DeviceSession:
 
     async def screenshot(self, path: str) -> str | None:
         return None  # the window is on Sir's computer; its picture is not pulled to the Core
+
+    async def tag(self, selector: str, tag: str) -> int:
+        # an older Device Agent answers "Unbekannte Operation" – the adapter then falls back to plain counting
+        return int((await self._op("tag", selector=selector, tag=tag) or {}).get("count") or 0)
+
+    async def scroll_into_view(self, selector: str) -> None:
+        await self._op("scroll_into_view", selector=selector)
+
+    async def wheel(self, selector: str, dy: int) -> None:
+        await self._op("wheel", selector=selector, dy=int(dy))
 
     async def close(self) -> None:
         try:

@@ -2,17 +2,20 @@
 stays open across several commands – open, go to, click, fill, insert text, press a key, choose a file, read text,
 storage state, close.
 
-Like ``browser.automate``: declarative steps only, no JavaScript evaluation, http(s) addresses only, files only from
-the agent's allowed folders. The browser is the installed Google Chrome (else Edge on Windows, else Playwright's
-Chromium) with its defaults – no stealth switches, no changed user agent, no proxy. The login state arrives from the
-Core with ``open`` and goes back with ``storage_state``; the context is not persistent, nothing of it is written to
-disk here. Idle sessions close after 15 minutes, at most two run at once.
+Like ``browser.automate``: declarative steps only, no caller-supplied JavaScript, http(s) addresses only, files only
+from the agent's allowed folders. The one fixed script is ``tag``: it sets the marker attribute ``data-uptik`` on
+matched elements (so fields whose own attributes change while typing stay addressable) – nothing else. The browser
+is the installed Google Chrome (else Edge on Windows, else Playwright's Chromium) with its defaults – no stealth
+switches, no changed user agent, no proxy. The login state arrives from the Core with ``open`` and goes back with
+``storage_state``; the context is not persistent, nothing of it is written to disk here. Idle sessions close after
+15 minutes, at most two run at once.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -44,6 +47,9 @@ OPS = (
     "texts",
     "input_value",
     "html",
+    "tag",
+    "scroll_into_view",
+    "wheel",
     "statuses",
     "storage_state",
     "close",
@@ -53,6 +59,10 @@ IDLE_S = 900
 MAX_TEXT = 20_000
 MAX_LIST = 200
 MAX_FILES = 10
+TAG_RE = re.compile(r"^[a-z0-9-]{1,24}$")
+TAG_SCRIPT = (
+    "(els, t) => { for (const e of els) { if (!e.hasAttribute('data-uptik')) e.setAttribute('data-uptik', t); } }"
+)
 # Phone profile for ``open`` with ``mobile: true`` (Instagram stories/highlights need the mobile web view) – the same
 # values as the Core's ``jarvis.uptik.runners.MOBILE_CONTEXT``.
 MOBILE_CONTEXT: dict[str, Any] = {
@@ -309,6 +319,33 @@ class BrowserSessions:
                     return {"html": str(await page.locator(_sel(a)).first.inner_html(timeout=3_000))[:MAX_TEXT]}
                 except Exception:
                     return {"html": ""}
+            if op == "tag":
+                tag = str(a.get("tag") or "")
+                if not TAG_RE.match(tag):
+                    raise SessionError("invalid", "tag: 1–24 Zeichen a-z, 0-9, -")
+                await page.locator(_sel(a)).evaluate_all(TAG_SCRIPT, tag)
+                return {"count": int(await page.locator(f'[data-uptik="{tag}"]').count())}
+            if op == "scroll_into_view":
+                try:
+                    await page.locator(_sel(a)).first.scroll_into_view_if_needed(timeout=5_000)
+                except SessionError:
+                    raise
+                except Exception:
+                    return {"ok": False}
+                return {"ok": True}
+            if op == "wheel":
+                try:
+                    box = await page.locator(_sel(a)).first.bounding_box(timeout=3_000)
+                except SessionError:
+                    raise
+                except Exception:
+                    box = None
+                if not box:
+                    return {"ok": False}
+                dy = max(-2_000, min(2_000, int(a.get("dy") or 0)))
+                await page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, steps=2)
+                await page.mouse.wheel(0, dy)
+                return {"ok": True}
             if op == "statuses":
                 out, s.statuses = s.statuses, []
                 return {"statuses": out}

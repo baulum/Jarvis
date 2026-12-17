@@ -128,6 +128,7 @@ class FakeSession:
         self.polls = 0
         self.closed = False
         self.mobile = False
+        self.values: dict[str, str] = {}  # what fill() put into a field (read back by input_value)
         web.sessions.append(self)
 
     def _adapter(self) -> Any:
@@ -171,6 +172,7 @@ class FakeSession:
 
     async def fill(self, selector: str, value: str) -> None:
         self.act("fill", selector, value)
+        self.values[selector] = value
 
     async def insert_text(self, selector: str, value: str) -> None:
         self.act("insert_text", selector, value)
@@ -222,12 +224,21 @@ class FakeSession:
         return []
 
     async def input_value(self, selector: str) -> str | None:
-        return None
+        return self.values.get(selector)
 
     async def html(self, selector: str = "body") -> str:
         return "<div>fake</div>"
 
     async def screenshot(self, path: str) -> str | None:
+        return None
+
+    async def tag(self, selector: str, tag: str) -> int:
+        return 10
+
+    async def scroll_into_view(self, selector: str) -> None:
+        return None
+
+    async def wheel(self, selector: str, dy: int) -> None:
         return None
 
     async def close(self) -> None:
