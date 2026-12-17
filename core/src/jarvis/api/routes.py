@@ -244,9 +244,16 @@ async def agent_usage_refresh(st: AppState = StateDep, p: Principal = Actor) -> 
 
 
 @router.post("/chat/interrupt")
-async def chat_interrupt(st: AppState = StateDep, p: Principal = Actor) -> dict[str, bool]:
-    """Stopp button: drops the running answer and silences the Mac voice daemon too (it may be reading it out)."""
-    interrupted = await st.orchestrator.interrupt()
+async def chat_interrupt(
+    session_id: str | None = None, st: AppState = StateDep, p: Principal = Actor
+) -> dict[str, bool]:
+    """Stopp button: drops the running answer and silences the Mac voice daemon too (it may be reading it out).
+    With ``?session_id=`` only that conversation's answer is stopped (chats run side by side); without it every
+    running answer (older clients)."""
+    sid = _uuid(session_id) if session_id else None
+    if sid is not None:
+        await _own_session(sid, p)
+    interrupted = await st.orchestrator.interrupt(sid)
     await bus.publish("voice.command", action="interrupt", text=None)
     return {"interrupted": interrupted}
 

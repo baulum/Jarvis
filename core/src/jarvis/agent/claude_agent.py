@@ -4,6 +4,9 @@
   token of follow-up turns arrives in ~1 s instead of paying the ~15 s CLI start-up each turn.
   A pre-spawned standby process makes the first turn of a new conversation fast as well.
 * Idle processes are stopped; the conversation continues later with ``--resume <session>``.
+* Parallel conversations: every process gets its own MCP config whose requests carry a random process key
+  (``AGENT_PROC_HEADER``). The MCP server asks ``session_for_key`` which conversation that process serves, so
+  tool calls of turns that run side by side are attributed to the right conversation.
 * Isolation: ``--restricted`` (no user/project settings, hooks or plugins), ``--tools ""`` (no
   built-in file/shell tools), ``--strict-mcp-config`` with ONLY the Jarvis MCP server, and
   ``--allowedTools mcp__jarvis`` — every action still passes Jarvis' policy/approval engine.
@@ -23,6 +26,7 @@ import hashlib
 import json
 import logging
 import os
+import secrets
 import shutil
 import signal
 import time
@@ -54,6 +58,7 @@ _STRIP_ENV = (
     "CLAUDE_CODE_USE_FOUNDRY",
 )
 MCP_PREFIX = "mcp__jarvis__"
+AGENT_PROC_HEADER = "X-Jarvis-Agent-Proc"  # key of the Claude Code process that makes an MCP call
 RETRY_NOTE = (
     "[Hinweis von Jarvis: Der vorige Versuch dieser Anfrage brach unerwartet ab, nachdem bereits Werkzeuge liefen "
     "({tools}). Prüfe zuerst den aktuellen Stand und wiederhole keine Aktion, die schon ausgeführt wurde.]\n\n"
@@ -118,9 +123,14 @@ def exit_detail(returncode: int | None, stderr_tail: list[str]) -> str:
     return f"Claude Code wurde unerwartet beendet ({code})" + (f": {tail}" if tail else "")
 
 
+def _new_key() -> str:
+    return secrets.token_hex(16)
+
+
 @dataclass
 class _Proc:
     proc: asyncio.subprocess.Process
+    key: str = field(default_factory=_new_key)  # sent with every MCP call of this process (AGENT_PROC_HEADER)
     claude_session_id: str | None = None
     model: str = ""
     effort: str | None = None
@@ -150,6 +160,8 @@ class ClaudeCodeAgent:
         self.cfg = state.settings.agent
         self.home = state.settings.paths.data_dir / "agent-home"
         self.mcp_config = state.settings.paths.data_dir / "agent-mcp.json"
+        self.mcp_dir = state.settings.paths.data_dir / "agent-mcp.d"  # one config per process (its key)
+        self._mcp_token: str | None = None
         self._procs: dict[uuid.UUID, _Proc] = {}
         self._standby: _Proc | None = None
         self._standby_lock = asyncio.Lock()
@@ -160,20 +172,45 @@ class ClaudeCodeAgent:
     # ------------------------------------------------------------------ lifecycle
     def write_mcp_config(self, token: str) -> None:
         self.home.mkdir(parents=True, exist_ok=True)
-        cfg = {
+        self._mcp_token = token
+        _write_private(self.mcp_config, self._mcp_cfg(token))
+        if self.mcp_dir.is_dir():  # configs of processes of an earlier run of the core
+            for stale in self.mcp_dir.glob("*.json"):
+                stale.unlink(missing_ok=True)
+
+    def _mcp_cfg(self, token: str, proc_key: str | None = None) -> dict[str, Any]:
+        headers = {"Authorization": f"Bearer {token}"}
+        if proc_key:
+            headers[AGENT_PROC_HEADER] = proc_key
+        return {
             "mcpServers": {
                 "jarvis": {
                     "type": "http",
                     "url": f"http://127.0.0.1:{self.state.settings.server.port}/mcp",
-                    "headers": {"Authorization": f"Bearer {token}"},
+                    "headers": headers,
                 }
             }
         }
-        tmp = self.mcp_config.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # never world-readable, not even briefly
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps(cfg))
-        tmp.replace(self.mcp_config)
+
+    def _proc_mcp_config(self, key: str) -> Path:
+        """The MCP config of one process: its calls carry its key. Without a token (tests) the shared file."""
+        if self._mcp_token is None:
+            return self.mcp_config
+        self.mcp_dir.mkdir(parents=True, exist_ok=True)
+        path = self.mcp_dir / f"{key}.json"
+        _write_private(path, self._mcp_cfg(self._mcp_token, key))
+        return path
+
+    def _drop_proc_mcp_config(self, key: str) -> None:
+        with contextlib.suppress(OSError):
+            (self.mcp_dir / f"{key}.json").unlink(missing_ok=True)
+
+    def session_for_key(self, key: str) -> uuid.UUID | None:
+        """The conversation whose process has this key (None: a standby process or no process of Jarvis)."""
+        for sid, p in self._procs.items():
+            if p.key == key:
+                return sid
+        return None
 
     async def start(self) -> None:
         self._reaper = asyncio.create_task(self._reap_idle())
@@ -252,6 +289,8 @@ class ClaudeCodeAgent:
         if exe is None:
             raise ClaudeUnavailable("Claude Code CLI nicht gefunden")
         prompt = self.system_prompt()  # once: the process is stamped with the signature of exactly this text
+        key = _new_key()
+        mcp_config = self._proc_mcp_config(key)
         argv = [
             exe,
             "-p",
@@ -268,7 +307,7 @@ class ClaudeCodeAgent:
             str(self.state.skills.plugin_dir),
             "--strict-mcp-config",
             "--mcp-config",
-            str(self.mcp_config),
+            str(mcp_config),
             "--allowedTools",
             "mcp__jarvis",
             "Skill",
@@ -284,18 +323,23 @@ class ClaudeCodeAgent:
             argv += ["--effort", effort]
         if resume:
             argv += ["--resume", resume]
-        proc = await asyncio.create_subprocess_exec(
-            *argv,
-            cwd=self.home,
-            env=claude_env(self.cfg.turn_timeout_s),  # no tool may outlast the turn
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            limit=16 * 1024 * 1024,
-            start_new_session=True,
-        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *argv,
+                cwd=self.home,
+                env=claude_env(self.cfg.turn_timeout_s),  # no tool may outlast the turn
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                limit=16 * 1024 * 1024,
+                start_new_session=True,
+            )
+        except BaseException:
+            self._drop_proc_mcp_config(key)
+            raise
         p = _Proc(
             proc=proc,
+            key=key,
             model=self._model_id(self._spawn_model()),
             effort=effort,
             persona=self._signature(prompt),
@@ -331,6 +375,7 @@ class ClaudeCodeAgent:
                     p.stderr_tail = [*p.stderr_tail[-9:], line[:300]]
         finally:
             p.stderr_closed.set()
+            self._drop_proc_mcp_config(p.key)  # stderr closes when the process has ended
 
     async def _ensure_standby(self) -> None:
         async with self._standby_lock:
@@ -511,7 +556,7 @@ class ClaudeCodeAgent:
                 try:
                     line = await asyncio.wait_for(p.proc.stdout.readline(), max(1.0, deadline - time.monotonic()))
                 except TimeoutError:
-                    # a hung turn holds the global run lock: kill it so voice/desktop/phone keep working
+                    # a hung turn blocks its conversation: kill it so the next message there gets an answer
                     logger.error("Claude turn exceeded %s s – process killed", self.cfg.turn_timeout_s)
                     self._terminate(p, "timeout")
                     yield AgentEvent("failed", text=f"Zeitüberschreitung nach {self.cfg.turn_timeout_s // 60} Minuten")
@@ -668,6 +713,15 @@ class ClaudeCodeAgent:
             "standby_ready": bool(self._standby and self._standby.alive),
             "last_error": self.last_error,
         }
+
+
+def _write_private(path: Path, cfg: dict[str, Any]) -> None:
+    """Write a config with the MCP token: never world-readable, not even briefly."""
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps(cfg))
+    tmp.replace(path)
 
 
 class ClaudeOneShot:

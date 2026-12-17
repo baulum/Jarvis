@@ -95,7 +95,7 @@ export function useSlash(opts: {
             onNew();
             return;
           case "stop": {
-            const r = await api.interruptChat();
+            const r = await api.interruptChat(sessionId);
             if (!r.interrupted) pushToast({ tone: "info", title: "Es läuft gerade keine Antwort." });
             return;
           }

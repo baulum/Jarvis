@@ -1,9 +1,11 @@
 """Jarvis MCP server (Streamable HTTP at ``/mcp``).
 
 Hermes connects to this server as an MCP client; every call goes through the policy-
-enforcing ToolExecutor. Calls are attributed to the currently running conversation (agent
-runs are serialised by the orchestrator); calls outside a Jarvis-initiated run (e.g. Hermes'
-own cron) are attributed to the ``system`` role. Authentication: bearer token of a device
+enforcing ToolExecutor. Calls are attributed to the conversation whose turn made them: Claude
+Code processes send their process key (``AGENT_PROC_HEADER``), which the agent maps to the
+conversation it serves – turns of different conversations run side by side. Calls without key
+belong to the only running turn (Hermes runs are serialised); calls that cannot be attributed
+(e.g. Hermes' own cron) get the ``system`` role. Authentication: bearer token of a device
 with role ``agent`` (created by ``jarvisctl setup-hermes``).
 """
 
@@ -19,6 +21,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.types import Receive, Scope, Send
 
+from jarvis.agent.claude_agent import AGENT_PROC_HEADER
 from jarvis.config import RISK_ORDER
 from jarvis.security.auth import SYSTEM, authenticate_token
 from jarvis.tools.registry import ToolContext
@@ -51,7 +54,7 @@ def build_mcp(state: AppState) -> tuple[Server[Any], StreamableHTTPSessionManage
         return types.ListToolsResult(tools=tools)
 
     async def call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
-        run = state.orchestrator.active_run
+        run = state.orchestrator.run_for_tool_call(_proc_key(ctx))
         principal = run.principal if run else SYSTEM
         tctx = ToolContext(principal=principal, session_id=run.session_id if run else None)
         result = await state.executor.execute(params.name, dict(params.arguments or {}), tctx)
@@ -83,6 +86,15 @@ def build_mcp(state: AppState) -> tuple[Server[Any], StreamableHTTPSessionManage
         ),
     )
     return server, manager
+
+
+def _proc_key(ctx: Any) -> str | None:
+    """Process key of the Claude Code process that made this call (header of the HTTP request), if any."""
+    headers = getattr(getattr(ctx, "request", None), "headers", None)
+    if headers is None:
+        return None
+    key = headers.get(AGENT_PROC_HEADER)
+    return str(key) if key else None
 
 
 class MCPAuthApp:

@@ -411,14 +411,30 @@ async def test_interrupt_of_a_waiting_turn_skips_it() -> None:
     agent = ScriptedAgent([AgentEvent("delta", "Antwort"), AgentEvent("completed", data={})])
     orch = _orch(agent)
     sess = _sess()
-    await orch._run_lock.acquire()  # another channel's turn is running
+    earlier = orch._turn_slot(sess.id)
+    await earlier.__aenter__()  # an earlier turn of this conversation is still running
     task = asyncio.create_task(_run(orch, sess))
     await asyncio.sleep(0.05)
+    assert sess.id in orch._waiting
     assert await orch.interrupt(sess.id) is False
-    orch._run_lock.release()
+    await earlier.__aexit__(None, None, None)
     res, _ = await asyncio.wait_for(task, 5)
     assert res.error == "cancelled" and agent.calls == 0
-    assert not orch._cancel_pending and not orch._waiting
+    assert not orch._cancel_pending and not orch._waiting and not orch._session_locks
+
+
+async def test_a_running_turn_of_another_conversation_does_not_hold_this_one_up() -> None:
+    """Two chats: the answer in chat A is still running, Sir asks something in chat B – B starts at once."""
+    agent = ScriptedAgent([AgentEvent("delta", "Antwort"), AgentEvent("completed", data={})])
+    orch = _orch(agent)
+    other = orch._turn_slot(uuid.uuid4())
+    await other.__aenter__()  # chat A's turn holds its slot the whole time
+    try:
+        res, _ = await asyncio.wait_for(_run(orch, _sess()), 5)
+    finally:
+        await other.__aexit__(None, None, None)
+    assert res.error is None and res.text == "Antwort" and agent.calls == 1
+    assert not orch._session_locks  # nothing left behind once both are done
 
 
 # ---------------------------------------------------------------------------------------------- orchestrator + agent
@@ -449,9 +465,9 @@ async def _turn_via(orch: Orchestrator, sess: Any, text: str = "Hallo") -> tuple
     return await orch._run_claude(sess, OWNER, text, "", emit, "sonnet"), emitted
 
 
-async def _until_running(orch: Orchestrator) -> None:
+async def _until_running(orch: Orchestrator, *session_ids: uuid.UUID) -> None:
     for _ in range(500):
-        if orch.active_run is not None:
+        if all(sid in orch.active_runs for sid in session_ids) if session_ids else orch.active_runs:
             return
         await asyncio.sleep(0.01)
     raise AssertionError("the turn never started")
@@ -475,6 +491,78 @@ async def test_text_input_during_a_running_answer_waits_and_keeps_the_process(
     p = agent._procs[sess.id]
     assert p.alive and p.stop_reason is None and not p.busy
     assert not any("beendet" in ev.text for ev in [*e1, *e2])
+
+
+async def test_two_conversations_run_side_by_side_on_their_own_processes(
+    make_agent: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Chat A asks, then chat B asks while A still runs: both run at the same time, each on its own Claude Code
+    process, and every MCP tool call is attributed to the conversation of the process that made it."""
+    agent, fake = make_agent("slow")
+    agent.write_mcp_config("test-token")
+    orch = _real_orch(agent, monkeypatch)
+    a, b = _sess(), _sess()
+    first = asyncio.create_task(_turn_via(orch, a, "Frage A"))
+    await _until_running(orch, a.id)
+    second = asyncio.create_task(_turn_via(orch, b, "Frage B"))
+    await _until_running(orch, a.id, b.id)  # B did not wait for A's answer
+    assert not orch._waiting
+
+    for _ in range(500):  # both processes are up
+        if len(fake.spawns) == 2:
+            break
+        await asyncio.sleep(0.01)
+    keys: dict[uuid.UUID, str] = {}
+    for spawn_ in fake.spawns:
+        argv = spawn_["argv"]
+        cfg_path = Path(argv[argv.index("--mcp-config") + 1])
+        assert cfg_path.parent == agent.mcp_dir
+        headers = json.loads(cfg_path.read_text())["mcpServers"]["jarvis"]["headers"]
+        assert headers["Authorization"] == "Bearer test-token"
+        key = headers["X-Jarvis-Agent-Proc"]
+        sid = agent.session_for_key(key)
+        assert sid is not None
+        keys[sid] = key
+        if sys.platform != "win32":
+            assert cfg_path.stat().st_mode & 0o077 == 0  # the token is never readable for others
+    assert set(keys) == {a.id, b.id}
+    run_a, run_b = orch.run_for_tool_call(keys[a.id]), orch.run_for_tool_call(keys[b.id])
+    assert run_a is not None and run_a.session_id == a.id
+    assert run_b is not None and run_b.session_id == b.id
+    assert orch.run_for_tool_call(None) is None  # no key while two run: never guessed
+    assert orch.run_for_tool_call("unbekannt") is None
+
+    (ra, ea), (rb, eb) = await asyncio.wait_for(asyncio.gather(first, second), 20)
+    assert ra.session_id == a.id and rb.session_id == b.id
+    assert ra.error is None and rb.error is None and ra.text == rb.text == "Erledigt, Sir."
+    assert sorted(fake.prompts) == ["Frage A", "Frage B"]  # each question went to a process exactly once
+    assert agent._procs[a.id] is not agent._procs[b.id]
+    assert not orch.active_runs
+    procs = list(agent._procs.values())
+    await agent.stop()
+    for p in procs:  # a process' config goes with it
+        await asyncio.wait_for(p.stderr_closed.wait(), 5)
+    assert not list(agent.mcp_dir.glob("*.json"))
+
+
+async def test_stopp_in_one_chat_leaves_the_other_running(make_agent: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    agent, _ = make_agent("hang")
+    orch = _real_orch(agent, monkeypatch)
+    a, b = _sess(), _sess()
+    first = asyncio.create_task(_turn_via(orch, a, "Frage A"))
+    second = asyncio.create_task(_turn_via(orch, b, "Frage B"))
+    await _until_running(orch, a.id, b.id)
+    for _ in range(500):  # both CLIs have started their turn
+        if a.hermes_session_id and b.hermes_session_id:
+            break
+        await asyncio.sleep(0.01)
+    assert await orch.interrupt(b.id) is True
+    rb, _ = await asyncio.wait_for(second, 10)
+    assert rb.error == "cancelled" and rb.session_id == b.id
+    assert not first.done() and a.id in orch.active_runs and agent._procs[a.id].alive
+    assert await orch.interrupt() is True  # without a conversation (kill switch): every running answer stops
+    ra, _ = await asyncio.wait_for(first, 10)
+    assert ra.error == "cancelled" and not orch.active_runs
 
 
 async def test_stopp_during_an_answer_cancels_cleanly_and_the_session_goes_on(

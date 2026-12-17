@@ -140,7 +140,7 @@ export const Composer = forwardRef<
     setPtt(false);
     endDictation();
     try {
-      await api.interruptChat(); // the running answer and the speech, in one call
+      await api.interruptChat(sessionId); // this chat's running answer and the speech, in one call
     } catch {
       await api.voiceCommand("interrupt").catch(() => undefined);
     }

@@ -3,8 +3,13 @@
 Entry point for every user utterance regardless of channel (desktop chat, voice, Telegram,
 phone). Responsibilities: session lifecycle (incl. idle timeout), memory recall, running the
 Hermes agent turn, streaming events to the bus, persisting the transcript and feeding the
-memory extractor. Agent runs are serialised: a 4B local model serves one request at a time
-anyway, and serialisation lets the MCP server attribute tool calls to the right session.
+memory extractor.
+
+Turns of different conversations run side by side; the turns of ONE conversation run one after
+the other (its Claude Code process answers one message at a time). Tool calls reach the MCP
+server with the key of the Claude Code process that made them, so each call is attributed to
+the conversation that process serves (``run_for_tool_call``). Hermes sends no such key: its
+turns stay serialised across all conversations, so its calls can still be attributed.
 """
 
 from __future__ import annotations
@@ -86,10 +91,11 @@ class TurnResult:
 class Orchestrator:
     def __init__(self, state: AppState) -> None:
         self.state = state
-        self._run_lock = asyncio.Lock()
-        self.active_run: RunContext | None = None
+        self._session_locks: dict[uuid.UUID, asyncio.Lock] = {}  # one turn per conversation at a time
+        self._hermes_lock = asyncio.Lock()  # Hermes' tool calls carry no process key: one Hermes turn at a time
+        self.active_runs: dict[uuid.UUID, RunContext] = {}  # running turns by conversation
         self._cancel_pending: set[uuid.UUID] = set()
-        self._waiting: Counter[uuid.UUID] = Counter()  # sessions whose turn waits for the run lock
+        self._waiting: Counter[uuid.UUID] = Counter()  # sessions whose turn waits for its slot
         self.timeline_store: TimelineStore = DbTimelineStore()
         self.seq = SeqAllocator(self.timeline_store)
 
@@ -534,12 +540,12 @@ class Orchestrator:
         tools: list[dict[str, Any]] = []
         chunks: list[str] = []
         final_text = ""
-        async with self._turn_slot(sess.id):
+        async with self._turn_slot(sess.id, exclusive=self._hermes_lock):
             if sess.id in self._cancel_pending:  # interrupted while waiting for its turn
                 self._cancel_pending.discard(sess.id)
                 return TurnResult(sess.id, "Abgebrochen, Sir.", tools, error="cancelled")
             ctx = RunContext(principal=principal, session_id=sess.id)
-            self.active_run = ctx
+            self.active_runs[sess.id] = ctx
             try:
                 hermes_sid = await self._hermes_session(sess, hermes)
                 async for ev in hermes.chat_stream(hermes_sid, text, instructions=instructions, images=images):
@@ -570,7 +576,7 @@ class Orchestrator:
                 await emit(AgentEvent("delta", text=reply))
                 return TurnResult(sess.id, reply, tools, error=str(e)[:500])
             finally:
-                self.active_run = None
+                self._end_run(ctx)
         return TurnResult(sess.id, (final_text or "".join(chunks)).strip(), tools)
 
     async def _hermes_session(self, sess: ChatSession, hermes: Any) -> str:
@@ -672,8 +678,8 @@ class Orchestrator:
         tools: list[dict[str, Any]] = []
         chunks: list[str] = []
         final_text = ""
-        if self._run_lock.locked() and sess.channel in ("voice", "phone"):
-            # another channel's turn is running: say so instead of leaving Sir in silence
+        if sess.channel in ("voice", "phone") and self._session_busy(sess.id):
+            # the previous answer of this conversation is still running: say so instead of leaving Sir in silence
             busy = "Einen Moment, Sir, ich bin noch mit einer anderen Aufgabe beschäftigt. "
             await emit(AgentEvent("delta", text=busy))
         async with self._turn_slot(sess.id):
@@ -681,7 +687,7 @@ class Orchestrator:
                 self._cancel_pending.discard(sess.id)
                 return TurnResult(sess.id, "Abgebrochen, Sir.", tools, error="cancelled", provider="claude_code")
             ctx = RunContext(principal=principal, session_id=sess.id)
-            self.active_run = ctx
+            self.active_runs[sess.id] = ctx
             stream = agent.chat_stream(sess.id, sess.hermes_session_id, text, instructions, model, **extra)
             try:
                 async with contextlib.aclosing(stream):  # closed right away: the process is free for the next turn
@@ -723,7 +729,7 @@ class Orchestrator:
                     await emit(AgentEvent("delta", text=reply))
                     return TurnResult(sess.id, reply, tools, error=str(e)[:500], provider="claude_code")
             finally:
-                self.active_run = None
+                self._end_run(ctx)
         if ctx.cancelled:
             return TurnResult(
                 sess.id,
@@ -759,37 +765,79 @@ class Orchestrator:
         return f"{base} ({detail[:240]})" if detail else base
 
     @contextlib.asynccontextmanager
-    async def _turn_slot(self, session_id: uuid.UUID) -> AsyncIterator[None]:
-        """The global run lock; while waiting for it the session counts as queued (for a targeted interrupt)."""
-        self._waiting[session_id] += 1
-        acquired = False
+    async def _turn_slot(self, session_id: uuid.UUID, exclusive: asyncio.Lock | None = None) -> AsyncIterator[None]:
+        """The slot of one turn: the lock of its conversation (a second message waits for the running answer of
+        the same conversation; other conversations are not held up). ``exclusive``: an additional lock shared by
+        all conversations (Hermes). While waiting the session counts as queued (for a targeted interrupt)."""
+        self._waiting[session_id] += 1  # before any await: a lock with a waiter is never dropped (_release_slot)
+        own = self._session_locks.setdefault(session_id, asyncio.Lock())
+        wanted = [own, *([exclusive] if exclusive is not None else [])]
+        held: list[asyncio.Lock] = []
         try:
-            await self._run_lock.acquire()
-            acquired = True
+            for lock in wanted:
+                await lock.acquire()
+                held.append(lock)
         finally:
+            got_slot = len(held) == len(wanted)
             self._waiting[session_id] -= 1
             if self._waiting[session_id] <= 0:
                 del self._waiting[session_id]
-                if not acquired:  # the queued turn was itself cancelled: its stop request must not outlive it
+                if not got_slot:  # the queued turn was itself cancelled: its stop request must not outlive it
                     self._cancel_pending.discard(session_id)
+            if not got_slot:
+                self._release_slot(session_id, held)
         try:
             yield
         finally:
-            self._run_lock.release()
+            self._release_slot(session_id, held)
+
+    def _release_slot(self, session_id: uuid.UUID, held: list[asyncio.Lock]) -> None:
+        for lock in reversed(held):
+            lock.release()
+        own = self._session_locks.get(session_id)
+        if own is not None and not own.locked() and session_id not in self._waiting:
+            del self._session_locks[session_id]  # nobody runs or waits in this conversation: no lock kept around
+
+    def _session_busy(self, session_id: uuid.UUID) -> bool:
+        """A turn of this conversation runs (or holds its slot) right now."""
+        lock = self._session_locks.get(session_id)
+        return lock is not None and lock.locked()
+
+    def _end_run(self, ctx: RunContext) -> None:
+        if self.active_runs.get(ctx.session_id) is ctx:
+            del self.active_runs[ctx.session_id]
+
+    def run_for_tool_call(self, agent_key: str | None) -> RunContext | None:
+        """The turn an MCP tool call belongs to. Claude Code sends the key of its process (see ``ClaudeCodeAgent``),
+        and the agent knows which conversation that process serves – so calls of turns running side by side never
+        mix. A call without key (Hermes, whose turns run one at a time) belongs to the only running turn; with
+        several running it cannot be attributed and gets no conversation (None → system role)."""
+        if agent_key:
+            lookup = getattr(self.state.agent, "session_for_key", None)
+            sid = lookup(agent_key) if lookup is not None else None
+            return self.active_runs.get(sid) if sid is not None else None
+        if len(self.active_runs) == 1:
+            return next(iter(self.active_runs.values()))
+        return None
 
     async def interrupt(self, session_id: uuid.UUID | None = None) -> bool:
-        """Stop the running agent turn. With ``session_id`` only that conversation's turn is stopped (a voice
-        barge-in must never cancel what another channel is doing); a turn of that session that is still
-        waiting for its slot is skipped when it gets there. Nothing is remembered when no turn of that session
-        runs or waits: a late barge-in (answer already finished, only speech playing) must not cancel the
-        follow-up question that Sir is just asking."""
-        run = self.active_run
-        if session_id is not None and (run is None or run.session_id != session_id):
+        """Stop a running agent turn. With ``session_id`` only that conversation's turn is stopped (the Stopp of
+        one chat or a voice barge-in must never cancel what another conversation is doing); a turn of that
+        session that is still waiting for its slot is skipped when it gets there. Nothing is remembered when no
+        turn of that session runs or waits: a late barge-in (answer already finished, only speech playing) must
+        not cancel the follow-up question that Sir is just asking. Without ``session_id`` (kill switch, clients
+        that do not name their conversation) every running turn is stopped."""
+        if session_id is None:
+            stopped = [await self._stop_run(run) for run in list(self.active_runs.values())]
+            return any(stopped)
+        run = self.active_runs.get(session_id)
+        if run is None:
             if session_id in self._waiting:
                 self._cancel_pending.add(session_id)
             return False
-        if run is None:
-            return False
+        return await self._stop_run(run)
+
+    async def _stop_run(self, run: RunContext) -> bool:
         run.cancelled = True
         if self.state.agent is not None:
             await self.state.agent.interrupt(run.session_id)

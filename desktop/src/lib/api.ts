@@ -236,7 +236,9 @@ export function createApi(opts: ApiOptions) {
     /** One attachment as raw bytes; the core checks type, size and signature and returns its stored name. */
     uploadAttachment: async (file: Blob, name: string): Promise<AttachmentInfo> =>
       (await (await raw("POST", "/attachments", file, { name }, 120_000)).json()) as AttachmentInfo,
-    interruptChat: () => post<{ interrupted: boolean }>("/chat/interrupt"),
+    /** Stops the running answer of this conversation only (chats run side by side); without id every answer. */
+    interruptChat: (sessionId?: string | null) =>
+      json<{ interrupted: boolean }>("POST", "/chat/interrupt", {}, sessionId ? { session_id: sessionId } : undefined),
     sessions: (limit = 40) => get<ChatSessionInfo[]>("/sessions", { limit }),
     sessionMessages: (sid: string) => get<ChatMessageRow[]>(`/sessions/${id(sid)}/messages`),
     /** Chronological timeline (messages, tool calls, process steps), newest `turns` exchanges. */
