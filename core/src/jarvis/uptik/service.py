@@ -30,8 +30,11 @@ from jarvis.tools.executor import ToolUserError
 from jarvis.tools.registry import ToolContext
 from jarvis.uptik.adapters import PlatformAdapter, default_adapters
 from jarvis.uptik.circuit import LOGIN_REQUIRED, BlockSignal
+from jarvis.uptik.images import ALT_TEXT_MAX, IMAGE_EXT, ImageInfo, check_carousel, combined_sha256, probe_image
+from jarvis.uptik.images import notes as image_notes
 from jarvis.uptik.model import (
     CONNECTOR_ID,
+    IMAGE_MEDIA,
     PLATFORM_LABEL,
     PLATFORMS,
     SUBMITTING,
@@ -48,7 +51,8 @@ from jarvis.uptik.runners import DeviceRunner, LocalRunner, Runner
 from jarvis.uptik.sessions import SessionVault
 from jarvis.uptik.store import UptikStore
 from jarvis.uptik.timing import RetryPolicy, at_local_time, berlin, from_iso, iso, parse_publish_at
-from jarvis.uptik.validation import merged_options, probe_video, validate
+from jarvis.uptik.trace import StepTrace
+from jarvis.uptik.validation import merged_options, probe_video, validate, validate_media
 
 if TYPE_CHECKING:
     from jarvis.app_state import AppState
@@ -71,6 +75,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "youtube_shorts_enabled": False,
     "login_timeout_s": 600,
     "video_dirs": ["~/Movies", "~/Videos", "~/Downloads", "~/Desktop"],
+    "image_dirs": ["~/Pictures", "~/Downloads", "~/Desktop"],
 }
 PUBLISH_TIMEOUT_S = 45 * 60
 VIDEO_EXT = (".mp4", ".mov", ".webm")
@@ -94,6 +99,7 @@ class UptikService:
         runner_factory: Callable[[dict[str, Any]], Runner] | None = None,
         clock: Callable[[], datetime] | None = None,
         probe: Callable[[Path], Any] | None = None,
+        image_probe: Callable[[Path], Any] | None = None,
     ) -> None:
         self.state = state
         self.base = state.settings.paths.data_dir / "uptik"
@@ -104,6 +110,8 @@ class UptikService:
         self.runner_factory = runner_factory
         self.clock = clock or (lambda: datetime.now(UTC))
         self.probe = probe or probe_video
+        self.image_probe = image_probe or probe_image
+        self.logs_dir = self.base / "logs"  # step screenshots of the browser runs (trace.StepTrace)
         self.extra_video_roots: list[Path] = []  # e.g. the social video library (registered by the hand-over bridge)
         self.poll_s = 10.0
         self.login_poll_s = 3.0
@@ -113,6 +121,9 @@ class UptikService:
         self._running: set[str] = set()
         self._logins: dict[str, asyncio.Task[None]] = {}
         self._opened = False
+        from jarvis.uptik.instagram_actions import InstagramActions
+
+        self.instagram = InstagramActions(self)
 
     # ------------------------------------------------------------------ configuration
     def connector(self) -> Any:
@@ -436,6 +447,47 @@ class UptikService:
         info: VideoInfo = await self.probe(real)
         return info
 
+    def image_roots(self) -> list[Path]:
+        roots = self.video_roots()
+        roots += [Path(str(d)).expanduser().resolve() for d in self.settings.get("image_dirs") or []]
+        return roots
+
+    async def resolve_image(self, ref: str) -> ImageInfo:
+        """An image from the uploads folder („upload:<name>“) or an absolute path inside the allowed folders."""
+        ref = (ref or "").strip()
+        if ref.startswith("upload:"):
+            name = Path(ref.removeprefix("upload:").strip().replace("\\", "/")).name
+            if name in ("", ".", ".."):
+                raise ToolUserError("Upload-Name fehlt – „upload:<Dateiname>“ angeben")
+            path = self.uploads_dir / name
+        else:
+            path = Path(ref).expanduser()
+            if not path.is_absolute():
+                raise ToolUserError(f"Bild „{ref[:80]}“ als absoluten Pfad oder „upload:<name>“ angeben")
+        try:
+            real = path.resolve(strict=True)
+        except (OSError, RuntimeError):
+            raise ToolUserError(f"Bilddatei „{path.name}“ nicht gefunden") from None
+        if not real.is_file():
+            raise ToolUserError(f"„{path.name}“ ist keine Datei")
+        if not any(real.is_relative_to(r) for r in self.image_roots()):
+            raise ToolUserError("Bilder nur aus freigegebenen Ordnern (Uploads, image_dirs, video_dirs)")
+        if real.suffix.lower() not in IMAGE_EXT:
+            raise ToolUserError(f"„{real.name}“: kein Bildformat (PNG oder JPG)")
+        info: ImageInfo = await self.image_probe(real)
+        return info
+
+    @staticmethod
+    def media_type_of(a: dict[str, Any]) -> str:
+        """video (default) | image | carousel – derived from the number of images (one image is never a carousel)."""
+        mt = str(a.get("media_type") or "").strip().lower()
+        images = a.get("images") or []
+        if not mt:
+            mt = "image" if images else "video"
+        if mt in IMAGE_MEDIA:
+            return "carousel" if len(images) > 1 else "image"
+        return mt
+
     async def resolve_targets(self, a: dict[str, Any]) -> list[dict[str, Any]]:
         accounts = await self.store.accounts()
         by_id = {x["id"]: x for x in accounts}
@@ -484,22 +536,44 @@ class UptikService:
             options=merged_options(platform, (a.get("options") or {}).get(platform)),
         )
 
+    @staticmethod
+    def _with_pin(a: dict[str, Any]) -> dict[str, Any]:
+        """Top-level ``pin_after_publish`` → the Instagram option of the same name."""
+        if a.get("pin_after_publish") is None:
+            return a
+        opts = {k: dict(v) for k, v in (a.get("options") or {}).items()}
+        opts.setdefault("instagram_reels", {})["pin_after_publish"] = bool(a["pin_after_publish"])
+        return {**a, "options": opts}
+
     async def prepare(self, a: dict[str, Any], *, scheduled: bool) -> dict[str, Any]:
         """Server-side check before the approval: the approval shows exactly what will be queued."""
         await self.ensure_open()
         now = self.clock()
-        out = {k: v for k, v in a.items() if k not in ("targets", "publish_at_utc")}
+        a = self._with_pin(a)
+        drop = ("targets", "publish_at_utc", "media", "media_label", "image_notes", "pin_after_publish")
+        out = {k: v for k, v in a.items() if k not in drop}
+        media_type = self.media_type_of(a)
+        if media_type in IMAGE_MEDIA:
+            return await self._prepare_images(a, out, media_type, scheduled=scheduled, now=now)
+        if a.get("images") or a.get("alt_texts"):
+            raise ToolUserError("Bilder und Alt-Texte nur mit media_type image oder carousel")
+        if media_type != "video":
+            raise ToolUserError(f"Unbekannter media_type {media_type} (video, image, carousel)")
         video = await self.resolve_video(str(a.get("video") or ""))
         targets = await self.resolve_targets(a)
         problems: list[str] = []
         for t in targets:
-            problems += validate(t["platform"], self.content_for(a, t["platform"]), video)
+            content = self.content_for(a, t["platform"])
+            problems += validate(t["platform"], content, video)
+            if content.options.get("pin_after_publish"):
+                problems.append("pin_after_publish gibt es nur für Bildbeiträge (die Reel-URL ist im Web nicht lesbar)")
         if problems:
             raise ToolUserError("Nicht veröffentlichbar: " + "; ".join(dict.fromkeys(problems)))
         if scheduled:
             when = parse_publish_at(str(a.get("publish_at") or ""), now)
             out["publish_at_utc"] = iso(when)
             out["publish_at_label"] = berlin(when) + " (Berlin)"
+        out["media_type"] = "video"
         out.update(
             video=video.path,
             video_name=video.name,
@@ -512,12 +586,75 @@ class UptikService:
         out.pop("platforms", None)
         return out
 
+    async def _prepare_images(
+        self, a: dict[str, Any], out: dict[str, Any], media_type: str, *, scheduled: bool, now: datetime
+    ) -> dict[str, Any]:
+        if a.get("video"):
+            raise ToolUserError("Bildbeitrag: kein Video angeben (images statt video)")
+        refs = a.get("images") or []
+        if not isinstance(refs, list) or not refs:
+            raise ToolUserError("Bildbeitrag: images (1–10 Bildpfade in der gewünschten Reihenfolge) fehlt")
+        if len(refs) > 10:
+            raise ToolUserError(f"{len(refs)} Bilder – ein Carousel hat höchstens 10")
+        images = [await self.resolve_image(str(r)) for r in refs]
+        alts = [str(x or "").strip() for x in (a.get("alt_texts") or [])]
+        problems = check_carousel(images)
+        if len(alts) > len(images):
+            problems.append(f"{len(alts)} Alt-Texte für {len(images)} Bilder")
+        problems += [
+            f"Alt-Text {i + 1} ist länger als {ALT_TEXT_MAX} Zeichen"
+            for i, t in enumerate(alts)
+            if len(t) > ALT_TEXT_MAX
+        ]
+        alts = (alts + [""] * len(images))[: len(images)]
+        targets = await self.resolve_targets(a)
+        for t in targets:
+            problems += validate_media(t["platform"], media_type)
+            if not problems:
+                problems += validate(t["platform"], self.content_for(a, t["platform"]), None)
+        if problems:
+            raise ToolUserError("Nicht veröffentlichbar: " + "; ".join(dict.fromkeys(problems)))
+        if scheduled:
+            when = parse_publish_at(str(a.get("publish_at") or ""), now)
+            out["publish_at_utc"] = iso(when)
+            out["publish_at_label"] = berlin(when) + " (Berlin)"
+        names = ", ".join(i.name for i in images)
+        label = f"Carousel mit {len(images)} Bildern ({names})" if media_type == "carousel" else f"Bild {names}"
+        out.update(
+            media_type=media_type,
+            images=[i.path for i in images],
+            alt_texts=alts,
+            media=[{**i.to_dict(), "alt": alt} for i, alt in zip(images, alts, strict=True)],
+            media_label=label[:300],
+            image_notes=image_notes(images, "post"),
+            video_name=label[:200],
+            video_size=sum(i.size for i in images),
+            video_sha256=combined_sha256(images),
+            video_duration=None,
+            targets=[{"account_id": t["id"], "platform": t["platform"], "label": t["label"]} for t in targets],
+        )
+        out.pop("video", None)
+        out["accounts"] = [t["id"] for t in targets]
+        out.pop("platforms", None)
+        return out
+
     async def enqueue(self, a: dict[str, Any], ctx: ToolContext, *, scheduled: bool) -> dict[str, Any]:
         if not a.get("targets") or not a.get("video_sha256"):
             a = await self.prepare(a, scheduled=scheduled)
-        path = Path(a["video"])
-        if not path.is_file() or path.stat().st_size != int(a["video_size"]):
-            raise ToolUserError("Die Videodatei wurde seit der Freigabe verändert oder entfernt")
+        media_type = str(a.get("media_type") or "video")
+        media: list[dict[str, Any]] = list(a.get("media") or []) if media_type in IMAGE_MEDIA else []
+        if media_type in IMAGE_MEDIA:
+            if not media:
+                raise ToolUserError("Bildbeitrag ohne Bilder")
+            for m in media:
+                mp = Path(str(m["path"]))
+                if not mp.is_file() or mp.stat().st_size != int(m["size"]):
+                    raise ToolUserError(f"Bild „{m.get('name')}“ wurde seit der Freigabe verändert oder entfernt")
+            path = Path(str(media[0]["path"]))
+        else:
+            path = Path(a["video"])
+            if not path.is_file() or path.stat().st_size != int(a["video_size"]):
+                raise ToolUserError("Die Videodatei wurde seit der Freigabe verändert oder entfernt")
         targets = await self.resolve_targets({"accounts": [t["account_id"] for t in a["targets"]]})
         now = self.clock()
         run_at = from_iso(a.get("publish_at_utc")) if scheduled else now
@@ -547,6 +684,8 @@ class UptikService:
                     source_ref=a.get("source_ref"),
                     approval_id=str(ctx.approval_id) if ctx.approval_id else None,
                     requested_by=ctx.principal.label,
+                    media_type=media_type,
+                    media=media,
                 )
             )
         posts = await self.store.enqueue(rows)
@@ -666,6 +805,9 @@ class UptikService:
         )
         await self.store.update_account(acct["id"], last_used_at=iso(self.clock()))
         await self.store.event(post["id"], acct["id"], "published", result.url or "")
+        note = safe_message(getattr(result, "note", "") or "")
+        if note:
+            await self.store.event(post["id"], acct["id"], "note", note)
         await audit(
             "system",
             "uptik.post.published",
@@ -675,15 +817,31 @@ class UptikService:
         await self._notify(
             "uptik.published",
             f"Veröffentlicht auf {PLATFORM_LABEL[post['platform']]}",
-            f"„{post['video_name']}“ auf {acct['label']}." + (f" {result.url}" if result.url else ""),
+            f"„{post['video_name']}“ auf {acct['label']}."
+            + (f" {result.url}" if result.url else "")
+            + (f" Hinweis: {note}" if note else ""),
             data={"post_id": post["id"]},
         )
         await self._changed(post_id=post["id"], status="published")
+        roadblock = getattr(result, "roadblock", None)
+        if roadblock is not None:  # seen after the post was confirmed: the post stays published, the account stops
+            await self.trip_account(acct, BlockSignal(roadblock.code, str(roadblock), roadblock.code), post["id"])
 
     async def _attempt(self, post: dict[str, Any], acct: dict[str, Any], on_stage: Callable[[str], Any]) -> Any:
-        path = Path(post["video_path"])
-        if not path.is_file() or path.stat().st_size != int(post["video_size"]):
-            raise PermanentError("Videodatei fehlt oder wurde verändert", code="video_missing")
+        media_type = str(post.get("media_type") or "video")
+        media = list(post.get("media") or []) if media_type in IMAGE_MEDIA else []
+        adapter = self.adapters[post["platform"]]
+        if media_type in IMAGE_MEDIA:
+            if not getattr(adapter, "supports_images", False):
+                raise PermanentError(f"{PLATFORM_LABEL[post['platform']]}: keine Bildbeiträge", code="media_type")
+            files = [Path(str(m["path"])) for m in media]
+            for m, f in zip(media, files, strict=True):
+                if not f.is_file() or f.stat().st_size != int(m["size"]):
+                    raise PermanentError(f"Bild „{m.get('name')}“ fehlt oder wurde verändert", code="media_missing")
+        else:
+            files = [Path(post["video_path"])]
+            if not files[0].is_file() or files[0].stat().st_size != int(post["video_size"]):
+                raise PermanentError("Videodatei fehlt oder wurde verändert", code="video_missing")
         session_state = self.vault.load(acct["id"])
         if session_state is None:
             raise LOGIN_REQUIRED.error()
@@ -691,31 +849,60 @@ class UptikService:
         ok, why = await runner.available()
         if not ok:
             raise RetryableError(f"Browser nicht verfügbar: {why}", code="runner")
-        adapter = self.adapters[post["platform"]]
-        staged = await runner.stage_video(path)
-        session = await runner.open(session_state, headless=bool(self.settings["headless"]))
+        staged: list[str] = []
+        session = None
         login_lost = False
         try:
+            for f in files:
+                staged.append(await runner.stage_video(f))
+            session = await runner.open(session_state, headless=bool(self.settings["headless"]))
+            trace = StepTrace.for_run(session, self.logs_dir, f"post-{post['platform']}", post["id"], self.clock())
             job = PublishJob(
                 post["id"],
                 acct["id"],
                 post["platform"],
-                staged,
+                staged[0],
                 PostContent(post["caption"], list(post["hashtags"]), post["title"], dict(post["options"])),
-                acct.get("handle") or "",
+                self.handle_of(acct),
+                media_type=media_type,
+                media_paths=staged if media_type in IMAGE_MEDIA else [],
+                alt_texts=[str(m.get("alt") or "") for m in media],
+                trace=trace,
             )
-            return await adapter.publish(session, job, on_stage)
+            try:
+                return await adapter.publish(session, job, on_stage)
+            except Exception as e:
+                info = await trace.failure(e)
+                detail = (
+                    f"Schritt „{info['step']}“; Screenshot: {info['screenshot'] or '–'}; DOM: {info['dom_excerpt']}"
+                )
+                with contextlib.suppress(Exception):
+                    await self.store.event(post["id"], acct["id"], "trace", detail)
+                raise
         except ManualReviewError as e:
             login_lost = e.code == LOGIN_REQUIRED.code
             raise
         finally:
-            if not login_lost:
+            if session is not None:
+                if not login_lost:
+                    with contextlib.suppress(Exception):
+                        self.vault.save(acct["id"], await session.storage_state())
                 with contextlib.suppress(Exception):
-                    self.vault.save(acct["id"], await session.storage_state())
-            with contextlib.suppress(Exception):
-                await session.close()
-            with contextlib.suppress(Exception):
-                await runner.release_video(staged)
+                    await session.close()
+            for st in staged:
+                with contextlib.suppress(Exception):
+                    await runner.release_video(st)
+
+    @staticmethod
+    def handle_of(acct: dict[str, Any]) -> str:
+        """The account's @name: the stored handle, else a label that is a valid Instagram name (e.g. pje_systems)."""
+        handle = str(acct.get("handle") or "").strip().lstrip("@")
+        if handle:
+            return handle
+        label = str(acct.get("label") or "").strip().lstrip("@")
+        return (
+            label if acct.get("platform") == "instagram_reels" and re.fullmatch(r"[A-Za-z0-9._]{1,30}", label) else ""
+        )
 
     async def _tripped(self, post: dict[str, Any], acct: dict[str, Any], signal: BlockSignal, stage: str) -> None:
         after_submit = stage == SUBMITTING
@@ -747,6 +934,26 @@ class UptikService:
         )
         await bus.publish("uptik.circuit", account_id=acct["id"], code=signal.code)
         await self._changed(post_id=post["id"], account_id=acct["id"])
+
+    async def trip_account(self, acct: dict[str, Any], signal: BlockSignal, post_id: str | None = None) -> None:
+        """Stop an account outside a queued post (a direct Instagram action, or a roadblock after a confirmed post)."""
+        blocked = await self.store.trip(acct["id"], signal, post_id)
+        if signal.code == LOGIN_REQUIRED.code:
+            await self.store.update_account(acct["id"], status="not_connected", autopost=False)
+        await audit(
+            "system", "uptik.circuit.trip", target=acct["id"], outcome=signal.code, details={"blocked": blocked}
+        )
+        await self._notify(
+            "uptik.circuit",
+            f"UpTik: {PLATFORM_LABEL[acct['platform']]}-Konto „{acct['label']}“ angehalten",
+            f"{signal.label}. Die Warteschlange dieses Kontos ist gestoppt ({blocked} wartende Beiträge), es gibt "
+            "keine automatischen Wiederholungen. Bitte das Konto selbst im Browser prüfen und danach in Jarvis › "
+            "UpTik „Konto freigeben“ wählen.",
+            level="error",
+            data={"account_id": acct["id"], "code": signal.code},
+        )
+        await bus.publish("uptik.circuit", account_id=acct["id"], code=signal.code)
+        await self._changed(account_id=acct["id"])
 
     async def _failed(
         self, post: dict[str, Any], acct: dict[str, Any], err: UptikError, stage: str, now: datetime
@@ -813,6 +1020,7 @@ class UptikService:
                 captions=clip.captions,
             )
             await self._changed()
+
             def named(a: dict[str, Any], refs: list[str]) -> bool:
                 return a["id"] in refs or a["label"].lower() in {r.lower() for r in refs}
 

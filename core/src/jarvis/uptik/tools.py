@@ -7,6 +7,12 @@
 * ``uptik_cancel_post`` – risk *low*: only stops something not yet published.
 * reading tools (status, accounts, queue, history, validate) – risk *read*.
 
+Instagram beyond Reels (``instagram_actions``): image posts and carousels go through ``uptik_publish_now`` /
+``uptik_schedule_post`` (``media_type`` image/carousel, ``images``, ``alt_texts``, ``pin_after_publish``). Direct
+actions – pin a post, image story, highlight, profile edit, archive – are risk *high* with a ``prepare`` that shows the
+account, files and values in the approval; the profile snapshot only reads (risk *low*). There is no delete tool and no
+username parameter.
+
 Resuming a stopped account (circuit breaker) is deliberately no agent tool: only Sir, in the app, after checking.
 """
 
@@ -17,7 +23,16 @@ from typing import TYPE_CHECKING, Any
 from jarvis.connectors.base import Connector, Health, Manifest
 from jarvis.tools.executor import ToolUserError
 from jarvis.tools.registry import ToolContext, ToolSpec
-from jarvis.uptik.model import CONNECTOR_ID, FINISHED_STATUSES, OPEN_STATUSES, PLATFORM_LABEL, PLATFORMS
+from jarvis.uptik.images import ALT_TEXT_MAX, CAROUSEL_MAX
+from jarvis.uptik.model import (
+    CONNECTOR_ID,
+    FINISHED_STATUSES,
+    IMAGE_MEDIA,
+    MEDIA_TYPES,
+    OPEN_STATUSES,
+    PLATFORM_LABEL,
+    PLATFORMS,
+)
 from jarvis.uptik.validation import options_schema
 
 if TYPE_CHECKING:
@@ -47,7 +62,30 @@ def post_schema(scheduled: bool) -> dict[str, Any]:
             "type": "string",
             "minLength": 3,
             "maxLength": 2048,
-            "description": "„inbox:<id>“ (Eingang), „upload:<name>“ oder absoluter Pfad auf dem Core-Rechner",
+            "description": "Nur für Videos: „inbox:<id>“ (Eingang), „upload:<name>“ oder absoluter Pfad auf dem "
+            "Core-Rechner",
+        },
+        "media_type": {
+            "enum": list(MEDIA_TYPES),
+            "description": "video (Standard) oder – nur Instagram – image/carousel (ergibt sich aus der Bildanzahl)",
+        },
+        "images": {
+            "type": "array",
+            "items": {"type": "string", "minLength": 3, "maxLength": 2048},
+            "minItems": 1,
+            "maxItems": CAROUSEL_MAX,
+            "description": "Bildbeitrag: 1–10 PNG/JPG (empfohlen 1080×1350) in Anzeigereihenfolge, absoluter Pfad "
+            "oder „upload:<name>“",
+        },
+        "alt_texts": {
+            "type": "array",
+            "items": {"type": "string", "maxLength": ALT_TEXT_MAX},
+            "maxItems": CAROUSEL_MAX,
+            "description": "Alternativtext je Bild in derselben Reihenfolge (leer = keiner)",
+        },
+        "pin_after_publish": {
+            "type": "boolean",
+            "description": "Instagram-Bildbeitrag nach dem Posten im Profil anheften",
         },
         **_CONTENT,
         "accounts": {
@@ -78,8 +116,11 @@ def post_schema(scheduled: bool) -> dict[str, Any]:
         "targets": {"type": "array", "items": {"type": "object"}},
         "publish_at_utc": {"type": "string"},
         "publish_at_label": {"type": "string"},
+        "media": {"type": "array", "items": {"type": "object"}},
+        "media_label": {"type": "string"},
+        "image_notes": {"type": "array", "items": {"type": "string"}},
     }
-    req = ["video"]
+    req: list[str] = []
     if scheduled:
         props["publish_at"] = {
             "type": "string",
@@ -99,15 +140,22 @@ def _targets(a: dict[str, Any]) -> str:
 
 def _post_summary(a: dict[str, Any], scheduled: bool) -> str:
     when = f" am {a.get('publish_at_label') or a.get('publish_at')}" if scheduled else " sofort"
-    name = a.get("video_name") or str(a.get("video", ""))[-60:]
     cap = str(a.get("caption") or "").strip().replace("\n", " ")
-    return f"Video „{name}“{when} öffentlich veröffentlichen auf {_targets(a)}" + (
-        f" – Text: {cap[:160]}" if cap else ""
-    )
+    text = f" – Text: {cap[:160]}" if cap else ""
+    if a.get("media_type") in IMAGE_MEDIA or a.get("images"):
+        what = a.get("media_label") or f"{len(a.get('images') or [])} Bild(er)"
+        alts = sum(1 for t in a.get("alt_texts") or [] if str(t).strip())
+        extra = (f"; {alts} Alt-Text(e)" if alts else "") + (
+            "; danach im Profil anheften" if a.get("pin_after_publish") else ""
+        )
+        return f"Instagram-Bildbeitrag: {what}{when} öffentlich veröffentlichen auf {_targets(a)}{extra}{text}"
+    name = a.get("video_name") or str(a.get("video", ""))[-60:]
+    return f"Video „{name}“{when} öffentlich veröffentlichen auf {_targets(a)}{text}"
 
 
 def _audit_summary(a: dict[str, Any], scheduled: bool) -> str:
-    return f"uptik {'schedule' if scheduled else 'publish'}: {a.get('video_name') or '?'} → {_targets(a)}"
+    kind = a.get("media_type") or "video"
+    return f"uptik {'schedule' if scheduled else 'publish'} ({kind}): {a.get('video_name') or '?'} → {_targets(a)}"
 
 
 def post_view(p: dict[str, Any]) -> dict[str, Any]:
@@ -138,8 +186,12 @@ def post_view(p: dict[str, Any]) -> dict[str, Any]:
         "finished_at",
         "video_size",
         "video_duration",
+        "media_type",
     )
-    return {k: p.get(k) for k in keep}
+    out = {k: p.get(k) for k in keep}
+    out["media_type"] = out.get("media_type") or "video"
+    out["media"] = [{"name": m.get("name"), "alt": m.get("alt") or ""} for m in p.get("media") or []]
+    return out
 
 
 def uptik_tools(svc: UptikService) -> list[ToolSpec]:
@@ -182,6 +234,16 @@ def uptik_tools(svc: UptikService) -> list[ToolSpec]:
             out = await svc.prepare(a, scheduled=bool(a.get("publish_at")))
         except ToolUserError as e:
             return {"ok": False, "problems": str(e)}
+        if out.get("media_type") in IMAGE_MEDIA:
+            return {
+                "ok": True,
+                "targets": out["targets"],
+                "media_type": out["media_type"],
+                "images": [
+                    {k: m.get(k) for k in ("name", "width", "height", "size", "alt")} for m in out.get("media") or []
+                ],
+                "notes": out.get("image_notes") or [],
+            }
         return {
             "ok": True,
             "targets": out["targets"],
@@ -199,6 +261,44 @@ def uptik_tools(svc: UptikService) -> list[ToolSpec]:
         await svc.ensure_open()
         rows = await svc.store.posts(FINISHED_STATUSES, limit=int(a.get("limit") or 30), newest_first=True)
         return {"posts": [post_view(p) for p in rows]}
+
+    ig = svc.instagram
+
+    def actor(ctx: ToolContext) -> str:
+        return str(ctx.principal.label)
+
+    async def prep_pin(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+        return await ig.prepare_pin(a)
+
+    async def pin(ctx: ToolContext, a: dict[str, Any]) -> Any:
+        return await ig.pin(a, actor(ctx))
+
+    async def prep_story(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+        return await ig.prepare_story(a)
+
+    async def story(ctx: ToolContext, a: dict[str, Any]) -> Any:
+        return await ig.story(a, actor(ctx))
+
+    async def prep_highlight(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+        return await ig.prepare_highlight(a)
+
+    async def highlight(ctx: ToolContext, a: dict[str, Any]) -> Any:
+        return await ig.highlight(a, actor(ctx))
+
+    async def prep_profile(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+        return await ig.prepare_profile(a)
+
+    async def profile(ctx: ToolContext, a: dict[str, Any]) -> Any:
+        return await ig.profile(a, actor(ctx))
+
+    async def prep_archive(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+        return await ig.prepare_archive(a)
+
+    async def archive(ctx: ToolContext, a: dict[str, Any]) -> Any:
+        return await ig.archive(a, actor(ctx))
+
+    async def snapshot(ctx: ToolContext, a: dict[str, Any]) -> Any:
+        return await ig.snapshot(a, actor(ctx))
 
     validate_schema = post_schema(False)
     validate_schema["properties"]["publish_at"] = {"type": "string", "maxLength": 40}
@@ -311,6 +411,213 @@ def uptik_tools(svc: UptikService) -> list[ToolSpec]:
             "read",
             C,
         ),
+        *instagram_tool_specs(
+            pin,
+            prep_pin,
+            story,
+            prep_story,
+            highlight,
+            prep_highlight,
+            profile,
+            prep_profile,
+            archive,
+            prep_archive,
+            snapshot,
+        ),
+    ]
+
+
+_ACCOUNT = {
+    "account": {
+        "type": "string",
+        "maxLength": 80,
+        "description": "Konto-ID oder Kontoname; leer = das eine verbundene Instagram-Konto",
+    }
+}
+_POST_URL = {
+    "post_url": {
+        "type": "string",
+        "minLength": 20,
+        "maxLength": 300,
+        "description": "Beitrags-URL, z. B. https://www.instagram.com/p/ABC123/ oder /reel/ABC123/",
+    }
+}
+# filled in by the prepare hooks (shown in the approval)
+_SHOWN = {
+    "account_label": {"type": "string"},
+    "handle": {"type": "string"},
+}
+
+
+def _file_fields(prefix: str) -> dict[str, Any]:
+    return {
+        f"{prefix}_name": {"type": "string"},
+        f"{prefix}_size": {"type": "integer"},
+        f"{prefix}_sha256": {"type": "string"},
+        f"{prefix}_notes": {"type": "array", "items": {"type": "string"}},
+    }
+
+
+def _who(a: dict[str, Any]) -> str:
+    return f"Instagram „{a.get('account_label') or a.get('account') or 'Standardkonto'}“"
+
+
+def _profile_summary(a: dict[str, Any]) -> str:
+    parts = []
+    labels = {"display_name": "Name", "bio": "Bio", "website": "Website", "category": "Kategorie"}
+    for k, label in labels.items():
+        if a.get(k) is not None:
+            parts.append(f"{label} → „{str(a[k]).replace(chr(10), ' ')[:160]}“")
+    if a.get("profile_picture"):
+        parts.append(f"Profilbild → {a.get('profile_picture_name') or a['profile_picture']}")
+    return f"{_who(a)}: Profil ändern – " + "; ".join(parts) + " (Benutzername bleibt unverändert)"
+
+
+def instagram_tool_specs(
+    pin: Any, prep_pin: Any, story: Any, prep_story: Any, highlight: Any, prep_highlight: Any, profile: Any,
+    prep_profile: Any, archive: Any, prep_archive: Any, snapshot: Any,
+) -> list[ToolSpec]:  # fmt: skip
+    C = CONNECTOR_ID
+    return [
+        ToolSpec(
+            "uptik_instagram_pin_post",
+            "Heftet einen bestehenden Instagram-Beitrag im Profil an („…“ → „An dein Profil anheften“) und prüft es im "
+            "Profil-Raster. Öffentlich sichtbar – braucht Sirs Freigabe.",
+            _obj({**_POST_URL, **_ACCOUNT, **_SHOWN}, ["post_url"]),
+            pin,
+            "high",
+            C,
+            writes=True,
+            timeout_s=600,
+            prepare=prep_pin,
+            summarize=lambda a: f"{_who(a)}: Beitrag {a.get('post_url')} im Profil anheften",
+        ),
+        ToolSpec(
+            "uptik_instagram_publish_story",
+            "Veröffentlicht ein Bild (PNG/JPG, 1080×1920) als Instagram-Story über die mobile Web-Ansicht. Bietet "
+            "instagram.com keinen Weg an, kommt status not_supported mit Begründung zurück. Braucht Freigabe.",
+            _obj(
+                {
+                    "image": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 2048,
+                        "description": "Story-Bild: absoluter Pfad oder „upload:<name>“",
+                    },
+                    **_ACCOUNT,
+                    **_SHOWN,
+                    **_file_fields("image"),
+                },
+                ["image"],
+            ),
+            story,
+            "high",
+            C,
+            writes=True,
+            timeout_s=600,
+            prepare=prep_story,
+            summarize=lambda a: (
+                f"{_who(a)}: Story mit Bild „{a.get('image_name') or a.get('image')}“ sofort öffentlich veröffentlichen"
+            ),
+        ),
+        ToolSpec(
+            "uptik_instagram_create_highlight",
+            "Legt aus den neuesten Storys ein Instagram-Highlight an: Name (max. 15 Zeichen), Anzahl der neuesten "
+            "Storys, Cover als eigenes Bild (cover_image) oder als eine der Storys (cover_story_index). Was das Web "
+            "nicht anbietet, endet mit not_supported, ohne etwas anzulegen. Braucht Freigabe.",
+            _obj(
+                {
+                    "name": {"type": "string", "minLength": 1, "maxLength": 15},
+                    "story_count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30,
+                        "description": "die N neuesten Storys (Standard 1)",
+                    },
+                    "cover_image": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 2048,
+                        "description": "eigenes Cover-Bild (PNG/JPG), absoluter Pfad oder „upload:<name>“",
+                    },
+                    "cover_story_index": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30,
+                        "description": "statt cover_image: welche der gewählten Storys (1 = neueste) Cover wird",
+                    },
+                    **_ACCOUNT,
+                    **_SHOWN,
+                    **_file_fields("cover_image"),
+                },
+                ["name"],
+            ),
+            highlight,
+            "high",
+            C,
+            writes=True,
+            timeout_s=600,
+            prepare=prep_highlight,
+            summarize=lambda a: (
+                f"{_who(a)}: Highlight „{a.get('name')}“ aus den {a.get('story_count') or 1} neuesten "
+                "Storys anlegen"
+                + (f", Cover „{a.get('cover_image_name') or a.get('cover_image')}“" if a.get("cover_image") else "")
+            ),
+        ),
+        ToolSpec(
+            "uptik_instagram_update_profile",
+            "Ändert das Instagram-Profil: Anzeigename, Bio, Website-Link, Profilbild, optional Kategorie. Der "
+            "Benutzername wird nie geändert (kein Parameter). Rückgabe je Feld: updated, unchanged, not_supported "
+            "(mit Grund) oder failed. Öffentlich sichtbar – braucht Freigabe.",
+            _obj(
+                {
+                    "display_name": {"type": "string", "maxLength": 30},
+                    "bio": {"type": "string", "maxLength": 150},
+                    "website": {"type": "string", "maxLength": 200},
+                    "category": {"type": "string", "maxLength": 80},
+                    "profile_picture": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 2048,
+                        "description": "Profilbild (PNG/JPG, quadratisch empfohlen), absoluter Pfad oder "
+                        "„upload:<name>“",
+                    },
+                    **_ACCOUNT,
+                    **_SHOWN,
+                    **_file_fields("profile_picture"),
+                }
+            ),
+            profile,
+            "high",
+            C,
+            writes=True,
+            timeout_s=900,
+            prepare=prep_profile,
+            summarize=_profile_summary,
+        ),
+        ToolSpec(
+            "uptik_instagram_archive_post",
+            "Archiviert einen eigenen Instagram-Beitrag per URL („…“ → „Archivieren“). Löschen gibt es nicht: jeder "
+            "Klick wird vorher geprüft, ein Ziel mit „Löschen/Delete“ bricht ab. Braucht Freigabe.",
+            _obj({**_POST_URL, **_ACCOUNT, **_SHOWN}, ["post_url"]),
+            archive,
+            "high",
+            C,
+            writes=True,
+            timeout_s=600,
+            prepare=prep_archive,
+            summarize=lambda a: f"{_who(a)}: Beitrag {a.get('post_url')} archivieren (nicht löschen)",
+        ),
+        ToolSpec(
+            "uptik_instagram_profile_snapshot",
+            "Liest das Instagram-Profil (nur lesen): Name, Bio, Link, Kategorie, Anzahl Beiträge, Highlight-Namen, "
+            "Raster-Einträge (URL, angepinnt) und einen Screenshot-Pfad.",
+            _obj(dict(_ACCOUNT)),
+            snapshot,
+            "low",
+            C,
+            timeout_s=300,
+        ),
     ]
 
 
@@ -353,6 +660,12 @@ SETTINGS_SCHEMA: dict[str, Any] = {
             "items": {"type": "string", "maxLength": 1024},
             "maxItems": 20,
             "description": "Ordner, aus denen Videos veröffentlicht werden dürfen",
+        },
+        "image_dirs": {
+            "type": "array",
+            "items": {"type": "string", "maxLength": 1024},
+            "maxItems": 20,
+            "description": "Ordner, aus denen Bilder (Instagram-Beiträge, Storys, Profilbild) kommen dürfen",
         },
     },
 }

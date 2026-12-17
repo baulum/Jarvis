@@ -37,6 +37,13 @@ OPS = (
     "insert_text",
     "press",
     "upload",
+    "choose_files",
+    "count",
+    "attr",
+    "attrs",
+    "texts",
+    "input_value",
+    "html",
     "statuses",
     "storage_state",
     "close",
@@ -44,6 +51,19 @@ OPS = (
 MAX_SESSIONS = 2
 IDLE_S = 900
 MAX_TEXT = 20_000
+MAX_LIST = 200
+MAX_FILES = 10
+# Phone profile for ``open`` with ``mobile: true`` (Instagram stories/highlights need the mobile web view) – the same
+# values as the Core's ``jarvis.uptik.runners.MOBILE_CONTEXT``.
+MOBILE_CONTEXT: dict[str, Any] = {
+    "viewport": {"width": 390, "height": 844},
+    "screen": {"width": 390, "height": 844},
+    "user_agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+    "Version/17.5 Mobile/15E148 Safari/604.1",
+    "device_scale_factor": 3,
+    "is_mobile": True,
+    "has_touch": True,
+}
 
 
 class SessionError(Exception):
@@ -163,7 +183,8 @@ class BrowserSessions:
                 browser = await pw.chromium.launch(channel="msedge", headless=headless)
             else:
                 browser = await pw.chromium.launch(headless=headless)
-            context = await browser.new_context(storage_state=state, viewport={"width": 1440, "height": 900})
+            opts = dict(MOBILE_CONTEXT) if a.get("mobile") is True else {"viewport": {"width": 1440, "height": 900}}
+            context = await browser.new_context(storage_state=state, **opts)
             page = await context.new_page()
         except Exception as e:
             await pw.stop()
@@ -232,9 +253,62 @@ class BrowserSessions:
                 await page.keyboard.press(key)
                 return {"ok": True}
             if op == "upload":
+                if isinstance(a.get("paths"), list):
+                    files = [str(check_file(str(x))) for x in a["paths"][:MAX_FILES]]
+                    await page.locator(_sel(a)).first.set_input_files(files, timeout=60_000)
+                    return {"ok": True}
                 path = check_file(str(a.get("path") or ""))
                 await page.locator(_sel(a)).first.set_input_files(str(path), timeout=30_000)
                 return {"ok": True}
+            if op == "choose_files":
+                raw = a.get("paths") if isinstance(a.get("paths"), list) else []
+                files = [str(check_file(str(x))) for x in raw[:MAX_FILES]]
+                if not files:
+                    raise SessionError("invalid", "paths fehlt")
+                ms = int(min(max(int(a.get("timeout_ms") or 10_000), 0), 60_000))
+                try:
+                    async with page.expect_file_chooser(timeout=ms) as info:
+                        clicked = await _mouse_click(page, _sel(a))
+                    chooser = await info.value
+                except SessionError:
+                    raise
+                except Exception:
+                    return {"ok": False}
+                if not clicked.get("ok"):
+                    return {"ok": False}
+                await chooser.set_files(files if chooser.is_multiple() else files[:1], timeout=60_000)
+                return {"ok": True}
+            if op == "count":
+                return {"count": int(await page.locator(_sel(a)).count())}
+            if op in ("attr", "attrs"):
+                name = str(a.get("name") or "")
+                if not name or len(name) > 60:
+                    raise SessionError("invalid", "name fehlt")
+                loc = page.locator(_sel(a))
+                if op == "attr":
+                    try:
+                        return {"value": await loc.first.get_attribute(name, timeout=3_000)}
+                    except Exception:
+                        return {"value": None}
+                values = []
+                for i in range(min(int(await loc.count()), MAX_LIST)):
+                    v = await loc.nth(i).get_attribute(name, timeout=3_000)
+                    if v is not None:
+                        values.append(str(v)[:2_000])
+                return {"values": values}
+            if op == "texts":
+                texts = await page.locator(_sel(a)).all_inner_texts()
+                return {"texts": [str(t)[:2_000] for t in texts[:MAX_LIST]]}
+            if op == "input_value":
+                try:
+                    return {"value": await page.locator(_sel(a)).first.input_value(timeout=3_000)}
+                except Exception:
+                    return {"value": None}
+            if op == "html":
+                try:
+                    return {"html": str(await page.locator(_sel(a)).first.inner_html(timeout=3_000))[:MAX_TEXT]}
+                except Exception:
+                    return {"html": ""}
             if op == "statuses":
                 out, s.statuses = s.statuses, []
                 return {"statuses": out}

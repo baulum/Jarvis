@@ -2,9 +2,14 @@
 computer through the Jarvis Device Agent, action ``browser.session``).
 
 Both hand the platform adapters the same small ``BrowserSession`` interface – declarative steps only (go to, click,
-fill, insert text, press a key, choose a file, wait, read visible text), no script evaluation, no DOM edits. The
-browser is the installed Google Chrome where there is one (else Playwright's Chromium/Edge) with its defaults: no
-stealth plugins, no changed user agent or fingerprint, no proxies, the automation flag stays visible.
+fill, insert text, press a key, choose files, wait, read visible text / attributes / input values, take a screenshot),
+no script evaluation, no DOM edits. The browser is the installed Google Chrome where there is one (else Playwright's
+Chromium/Edge) with its defaults: no stealth plugins, no changed fingerprint, no proxies, the automation flag stays
+visible.
+
+One deliberate exception, asked for by Sir: ``open(..., mobile=True)`` gives the context a phone profile (iPhone
+viewport, mobile user agent, touch) – instagram.com offers stories and some profile actions only in its mobile web
+view. Same cookies, same session; nothing else is disguised.
 
 Every session is a fresh, non-persistent browser context: the login state comes in decrypted from the
 ``SessionVault`` and goes back out through ``storage_state()`` – no profile directory with plain cookies remains
@@ -22,6 +27,24 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from jarvis.uptik.model import PermanentError, RetryableError
+
+# Phone profile for ``open(mobile=True)`` (an iPhone 13–15 class device in Safari).
+MOBILE_CONTEXT: dict[str, Any] = {
+    "viewport": {"width": 390, "height": 844},
+    "screen": {"width": 390, "height": 844},
+    "user_agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+    "Version/17.5 Mobile/15E148 Safari/604.1",
+    "device_scale_factor": 3,
+    "is_mobile": True,
+    "has_touch": True,
+}
+DESKTOP_CONTEXT: dict[str, Any] = {"viewport": {"width": 1440, "height": 900}}
+MAX_HTML = 20_000
+MAX_LIST = 200
+
+
+def context_options(mobile: bool) -> dict[str, Any]:
+    return dict(MOBILE_CONTEXT if mobile else DESKTOP_CONTEXT)
 
 
 class BrowserSession(Protocol):
@@ -48,6 +71,31 @@ class BrowserSession(Protocol):
     async def storage_state(self) -> dict[str, Any]: ...
     async def close(self) -> None: ...
 
+    # -- image flows (Instagram posts, stories, profile); all reading ops return "nothing" instead of raising
+    async def upload_files(self, selector: str, paths: list[str]) -> None:
+        """Set several files at once on a (possibly hidden) ``input[type=file]`` – a carousel in display order."""
+        ...
+
+    async def choose_files(self, trigger: str, paths: list[str], timeout_ms: int = 10_000) -> bool:
+        """Click ``trigger`` and answer the file chooser it opens with ``paths``; False if no chooser opened."""
+        ...
+
+    async def count(self, selector: str) -> int: ...
+    async def attr(self, selector: str, name: str) -> str | None: ...
+    async def attrs(self, selector: str, name: str) -> list[str]:
+        """``name`` of every match (in document order, at most 200; matches without it are skipped)."""
+        ...
+
+    async def texts(self, selector: str) -> list[str]: ...
+    async def input_value(self, selector: str) -> str | None: ...
+    async def html(self, selector: str = "body") -> str:
+        """Inner HTML of the first match (truncated) – only for error reports."""
+        ...
+
+    async def screenshot(self, path: str) -> str | None:
+        """PNG of the visible page at ``path`` (on the Core host); None where not possible."""
+        ...
+
 
 class Runner(ABC):
     kind: str = "local"
@@ -56,10 +104,12 @@ class Runner(ABC):
     async def available(self) -> tuple[bool, str]: ...
 
     @abstractmethod
-    async def open(self, storage_state: dict[str, Any] | None, *, headless: bool) -> BrowserSession: ...
+    async def open(
+        self, storage_state: dict[str, Any] | None, *, headless: bool, mobile: bool = False
+    ) -> BrowserSession: ...
 
     async def stage_video(self, path: Path) -> str:
-        """The path under which the runner's browser can read the video."""
+        """The path under which the runner's browser can read the video (or image)."""
         return str(path)
 
     async def release_video(self, staged: str) -> None:
@@ -170,6 +220,71 @@ class _PlaywrightSession:
     async def storage_state(self) -> dict[str, Any]:
         return dict(await self._context.storage_state())
 
+    async def upload_files(self, selector: str, paths: list[str]) -> None:
+        await self.page.locator(selector).first.set_input_files(list(paths), timeout=60_000)
+
+    async def choose_files(self, trigger: str, paths: list[str], timeout_ms: int = 10_000) -> bool:
+        try:
+            async with self.page.expect_file_chooser(timeout=timeout_ms) as info:
+                await self.mouse_click(trigger)  # real mouse input, like the other Instagram navigation clicks
+            chooser = await info.value
+        except Exception:
+            return False
+        await chooser.set_files(list(paths) if chooser.is_multiple() else list(paths)[:1], timeout=60_000)
+        return True
+
+    async def count(self, selector: str) -> int:
+        try:
+            return int(await self.page.locator(selector).count())
+        except Exception:
+            return 0
+
+    async def attr(self, selector: str, name: str) -> str | None:
+        try:
+            v = await self.page.locator(selector).first.get_attribute(name, timeout=3_000)
+        except Exception:
+            return None
+        return None if v is None else str(v)
+
+    async def attrs(self, selector: str, name: str) -> list[str]:
+        loc = self.page.locator(selector)
+        out: list[str] = []
+        try:
+            n = min(int(await loc.count()), MAX_LIST)
+            for i in range(n):
+                v = await loc.nth(i).get_attribute(name, timeout=3_000)
+                if v is not None:
+                    out.append(str(v))
+        except Exception:  # noqa: S110 - reading is best effort; what was read so far is returned
+            pass
+        return out
+
+    async def texts(self, selector: str) -> list[str]:
+        try:
+            return [str(t) for t in (await self.page.locator(selector).all_inner_texts())[:MAX_LIST]]
+        except Exception:
+            return []
+
+    async def input_value(self, selector: str) -> str | None:
+        try:
+            return str(await self.page.locator(selector).first.input_value(timeout=3_000))
+        except Exception:
+            return None
+
+    async def html(self, selector: str = "body") -> str:
+        try:
+            return str(await self.page.locator(selector).first.inner_html(timeout=3_000))[:MAX_HTML]
+        except Exception:
+            return ""
+
+    async def screenshot(self, path: str) -> str | None:
+        try:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            await self.page.screenshot(path=path, timeout=10_000)
+        except Exception:
+            return None
+        return path
+
     async def close(self) -> None:
         for closer in (self._context.close, self._browser.close, self._pw.stop):
             try:
@@ -193,7 +308,9 @@ class LocalRunner(Runner):
             return False, f"Browser nicht gefunden: {self.browser_path}"
         return True, ""
 
-    async def open(self, storage_state: dict[str, Any] | None, *, headless: bool) -> BrowserSession:
+    async def open(
+        self, storage_state: dict[str, Any] | None, *, headless: bool, mobile: bool = False
+    ) -> BrowserSession:
         from playwright.async_api import async_playwright
 
         pw = await async_playwright().start()
@@ -207,7 +324,7 @@ class LocalRunner(Runner):
                 browser = await pw.chromium.launch(headless=headless)
             context = await browser.new_context(
                 storage_state=storage_state,  # type: ignore[arg-type]
-                viewport={"width": 1440, "height": 900},
+                **context_options(mobile),
             )
             page = await context.new_page()
         except Exception as e:
@@ -281,6 +398,42 @@ class _DeviceSession:
     async def storage_state(self) -> dict[str, Any]:
         return dict((await self._op("storage_state") or {}).get("state") or {})
 
+    async def upload_files(self, selector: str, paths: list[str]) -> None:
+        await self._op("upload", timeout_s=300, selector=selector, paths=list(paths))
+
+    async def choose_files(self, trigger: str, paths: list[str], timeout_ms: int = 10_000) -> bool:
+        res = await self._op(
+            "choose_files",
+            timeout_s=timeout_ms / 1000 + 300,
+            selector=trigger,
+            paths=list(paths),
+            timeout_ms=timeout_ms,
+        )
+        return bool((res or {}).get("ok"))
+
+    async def count(self, selector: str) -> int:
+        return int((await self._op("count", selector=selector) or {}).get("count") or 0)
+
+    async def attr(self, selector: str, name: str) -> str | None:
+        v = (await self._op("attr", selector=selector, name=name) or {}).get("value")
+        return None if v is None else str(v)
+
+    async def attrs(self, selector: str, name: str) -> list[str]:
+        return [str(x) for x in (await self._op("attrs", selector=selector, name=name) or {}).get("values") or []]
+
+    async def texts(self, selector: str) -> list[str]:
+        return [str(x) for x in (await self._op("texts", selector=selector) or {}).get("texts") or []]
+
+    async def input_value(self, selector: str) -> str | None:
+        v = (await self._op("input_value", selector=selector) or {}).get("value")
+        return None if v is None else str(v)
+
+    async def html(self, selector: str = "body") -> str:
+        return str((await self._op("html", selector=selector) or {}).get("html") or "")[:MAX_HTML]
+
+    async def screenshot(self, path: str) -> str | None:
+        return None  # the window is on Sir's computer; its picture is not pulled to the Core
+
     async def close(self) -> None:
         try:
             await self._op("close", timeout_s=30)
@@ -307,14 +460,16 @@ class DeviceRunner(Runner):
         ok, reason = conn.capability("browser.automation")
         return (True, "") if ok else (False, f"Browser-Automatisierung auf {conn.name} nicht verfügbar: {reason}")
 
-    async def open(self, storage_state: dict[str, Any] | None, *, headless: bool) -> BrowserSession:
+    async def open(
+        self, storage_state: dict[str, Any] | None, *, headless: bool, mobile: bool = False
+    ) -> BrowserSession:
         from jarvis.devices.hub import DeviceError
 
         try:
             res = await self.hub.call(
                 self.device or None,
                 "browser.session",
-                {"op": "open", "headless": headless, "state": storage_state},
+                {"op": "open", "headless": headless, "state": storage_state, **({"mobile": True} if mobile else {})},
                 120,
             )
         except DeviceError as e:

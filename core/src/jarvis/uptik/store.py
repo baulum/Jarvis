@@ -28,7 +28,7 @@ from jarvis.uptik.model import FINISHED_STATUSES, SUBMITTING
 from jarvis.uptik.timing import iso
 
 T = TypeVar("T")
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
@@ -109,6 +109,12 @@ CREATE TABLE IF NOT EXISTS inbox (
     UNIQUE (source, source_ref)
 );
 """
+# Columns added after the first release: (table, column, definition). Added in place on open – existing rows keep
+# working (a post without them is a video post).
+_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
+    ("posts", "media_type", "TEXT NOT NULL DEFAULT 'video'"),
+    ("posts", "media", "TEXT NOT NULL DEFAULT '[]'"),  # image posts: [{path, name, size, sha256, alt, ...}]
+)
 
 _ACCOUNT_FIELDS = {
     "label",
@@ -147,7 +153,7 @@ def _row(r: sqlite3.Row | None) -> dict[str, Any] | None:
     if r is None:
         return None
     d = dict(r)
-    for k in ("hashtags", "options", "captions"):
+    for k in ("hashtags", "options", "captions", "media"):
         if k in d and isinstance(d[k], str):
             d[k] = json.loads(d[k])
     for k in ("autopost", "scheduled"):
@@ -172,6 +178,10 @@ class UptikStore:
             conn.execute("PRAGMA busy_timeout=5000")
             conn.execute("PRAGMA foreign_keys=ON")
             conn.executescript(_SCHEMA)
+            for table, column, definition in _MIGRATIONS:
+                have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+                if column not in have:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
             conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             self._conn = conn
         return self._conn
@@ -325,8 +335,9 @@ class UptikStore:
                     c.execute(
                         "INSERT INTO posts (id, group_id, account_id, platform, video_path, video_name, video_size, "
                         "video_sha256, video_duration, caption, hashtags, title, options, run_at, scheduled, status, "
-                        "max_attempts, source, source_ref, approval_id, requested_by, created_at, updated_at) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)",
+                        "max_attempts, source, source_ref, approval_id, requested_by, created_at, updated_at, "
+                        "media_type, media) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (
                             pid,
                             r["group_id"],
@@ -350,6 +361,8 @@ class UptikStore:
                             r.get("requested_by"),
                             now,
                             now,
+                            r.get("media_type") or "video",
+                            json.dumps(r.get("media") or []),
                         ),
                     )
                     c.execute(

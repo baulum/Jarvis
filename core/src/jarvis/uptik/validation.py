@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from jarvis.uptik.model import PLATFORM_LABEL, PostContent, VideoInfo
+from jarvis.uptik.model import IMAGE_MEDIA, MEDIA_TYPES, PLATFORM_LABEL, PostContent, VideoInfo
 
 GIB = 1024**3
 
@@ -49,6 +49,8 @@ OPTIONS: dict[str, dict[str, tuple[Any, Any]]] = {
     "instagram_reels": {
         "allow_comments": (bool, True),
         "hide_like_count": (bool, False),
+        # after the post is confirmed: "…" → "Pin to your profile" (a failed pin never makes the post fail)
+        "pin_after_publish": (bool, False),
     },
     "youtube_shorts": {
         "visibility": (["public", "unlisted", "private"], "public"),
@@ -76,6 +78,23 @@ def merged_options(platform: str, given: dict[str, Any] | None) -> dict[str, Any
         if k in out:
             out[k] = v
     return out
+
+
+# Which platforms take which media. Images exist only for Instagram (feed post / carousel).
+MEDIA_SUPPORT: dict[str, tuple[str, ...]] = {
+    "tiktok": ("video",),
+    "instagram_reels": MEDIA_TYPES,
+    "youtube_shorts": ("video",),
+}
+
+
+def validate_media(platform: str, media_type: str) -> list[str]:
+    if media_type not in MEDIA_TYPES:
+        return [f"Unbekannter Medientyp {media_type} ({', '.join(MEDIA_TYPES)})"]
+    if media_type not in MEDIA_SUPPORT.get(platform, ("video",)):
+        kind = "Bildbeiträge" if media_type in IMAGE_MEDIA else media_type
+        return [f"{PLATFORM_LABEL.get(platform, platform)}: {kind} werden nicht unterstützt (nur Instagram)"]
+    return []
 
 
 def validate(platform: str, content: PostContent, video: VideoInfo | None) -> list[str]:

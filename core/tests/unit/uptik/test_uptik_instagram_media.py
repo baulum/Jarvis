@@ -1,0 +1,675 @@
+"""Instagram image flows of the adapter – carousel with alt texts and pin, story (mobile view), highlight, profile edit,
+archive (never delete) and the read-only snapshot – against a scripted page only. Nothing reaches instagram.com.
+
+``IgPage`` stands in for the browser: each address builds its elements when it is opened, a click can add or remove
+elements, typing stores the value. Elements carry text, attributes, an input value and lists for the "all matches"
+reads (grid links, highlight names). ``>> nth=i`` addresses the i-th of several matches, like Playwright.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from jarvis.uptik.adapters import instagram, instagram_media
+from jarvis.uptik.adapters.instagram_media import InstagramAdapter
+from jarvis.uptik.model import (
+    ForbiddenClickError,
+    ManualReviewError,
+    NotSupportedError,
+    PermanentError,
+    PostContent,
+    PublishJob,
+)
+from jarvis.uptik.trace import StepTrace
+
+IG = instagram_media
+HOME = "https://www.instagram.com/"
+PROFILE = "https://www.instagram.com/pje_systems/"
+NEW_POST = "https://www.instagram.com/p/NEW111/"
+IMAGES = ["/img/01-hook.png", "/img/02-problem.png", "/img/03-cta.png"]
+DELETE_BUTTON = 'div[role="dialog"] button:text-is("Delete")'
+USERNAME_INPUT = 'input[name="username"]'
+
+
+class IgPage:
+    def __init__(self) -> None:
+        self.address = "about:blank"
+        self.clock = 0.0
+        self.els: dict[str, dict[str, Any]] = {}
+        self.pages: dict[str, Callable[[IgPage], None]] = {}
+        self.state: dict[str, Any] = {}
+        self.actions: list[tuple[Any, ...]] = []
+        self.shots: list[str] = []
+
+    # -- scripting
+    def add(
+        self,
+        sel: str,
+        *,
+        count: int = 1,
+        text: str = "",
+        attrs: dict[str, str] | None = None,
+        value: str | None = None,
+        on_click: Callable[[IgPage], None] | None = None,
+        on_upload: Callable[[IgPage], None] | None = None,
+        chooser: bool = False,
+        values: dict[str, list[str]] | None = None,
+        texts: list[str] | None = None,
+    ) -> None:
+        self.els[sel] = dict(
+            count=count, text=text, attrs=attrs or {}, value=value, on_click=on_click, on_upload=on_upload,
+            chooser=chooser, values=values or {}, texts=texts or [],
+        )  # fmt: skip
+
+    def drop(self, *sels: str) -> None:
+        for sel in sels:
+            self.els.pop(sel, None)
+
+    def _el(self, sel: str) -> dict[str, Any] | None:
+        base, _, nth = sel.partition(" >> nth=")
+        el = self.els.get(base)
+        if el is None or (nth and int(nth) >= el["count"]):
+            return None
+        return el
+
+    def clicks(self) -> list[str]:
+        return [a[1] for a in self.actions if a[0] in ("click", "choose")]
+
+    def typed(self) -> list[tuple[str, str]]:
+        return [(a[1], a[2]) for a in self.actions if a[0] == "type"]
+
+    # -- BrowserSession
+    async def goto(self, url: str) -> None:
+        self.actions.append(("goto", url))
+        self.address = url
+        self.els = {}
+        builder = self.pages.get(url)
+        if builder:
+            builder(self)
+
+    async def url(self) -> str:
+        return self.address
+
+    async def text(self, selector: str = "body") -> str:
+        el = self._el(selector)
+        return str(el["text"]) if el else ""
+
+    async def exists(self, selector: str) -> bool:
+        return self._el(selector) is not None
+
+    async def wait_for(self, selector: str, timeout_ms: int = 15_000) -> bool:
+        return await self.exists(selector)
+
+    async def _click(self, selector: str) -> None:
+        el = self._el(selector)
+        assert el is not None, f"click on a missing element: {selector}"
+        self.actions.append(("click", selector))
+        if el["on_click"]:
+            el["on_click"](self)
+
+    async def click(self, selector: str) -> None:
+        await self._click(selector)
+
+    async def mouse_click(self, selector: str) -> None:
+        await self._click(selector)
+
+    async def press_on(self, selector: str, key: str) -> None:
+        self.actions.append(("press_on", selector, key))
+
+    async def fill(self, selector: str, value: str) -> None:
+        self.actions.append(("fill", selector, value))
+
+    async def insert_text(self, selector: str, value: str) -> None:
+        el = self._el(selector)
+        assert el is not None, f"typing into a missing element: {selector}"
+        self.actions.append(("type", selector, value))
+        el["value"] = value
+
+    async def press(self, key: str) -> None:
+        self.actions.append(("press", key))
+
+    async def upload(self, selector: str, path: str) -> None:
+        await self.upload_files(selector, [path])
+
+    async def upload_files(self, selector: str, paths: list[str]) -> None:
+        el = self._el(selector)
+        assert el is not None, f"upload into a missing element: {selector}"
+        self.actions.append(("upload", selector, list(paths)))
+        if el["on_upload"]:
+            el["on_upload"](self)
+
+    async def choose_files(self, trigger: str, paths: list[str], timeout_ms: int = 10_000) -> bool:
+        el = self._el(trigger)
+        assert el is not None, f"file chooser on a missing element: {trigger}"
+        self.actions.append(("choose", trigger, list(paths)))
+        if el["chooser"] and el["on_click"]:
+            el["on_click"](self)
+        return bool(el["chooser"])
+
+    async def count(self, selector: str) -> int:
+        el = self._el(selector)
+        return int(el["count"]) if el else 0
+
+    async def attr(self, selector: str, name: str) -> str | None:
+        el = self._el(selector)
+        return el["attrs"].get(name) if el else None
+
+    async def attrs(self, selector: str, name: str) -> list[str]:
+        el = self._el(selector)
+        return list(el["values"].get(name, [])) if el else []
+
+    async def texts(self, selector: str) -> list[str]:
+        el = self._el(selector)
+        return list(el["texts"]) if el else []
+
+    async def input_value(self, selector: str) -> str | None:
+        el = self._el(selector)
+        return el["value"] if el else None
+
+    async def html(self, selector: str = "body") -> str:
+        return '<div role="dialog"><button>Teilen</button><script>x()</script></div>'
+
+    async def screenshot(self, path: str) -> str | None:
+        self.shots.append(path)
+        return path
+
+    async def wait(self, ms: int) -> None:
+        self.clock += ms / 1000
+
+    async def statuses(self) -> list[int]:
+        return []
+
+    async def storage_state(self) -> dict[str, Any]:
+        return {}
+
+    async def close(self) -> None:
+        return None
+
+
+def adapter(page: IgPage) -> InstagramAdapter:
+    return InstagramAdapter(now=lambda: page.clock)
+
+
+def trace(page: IgPage, tmp_path: Any = None) -> StepTrace:
+    return StepTrace(page, tmp_path)
+
+
+# --------------------------------------------------------------------------- the account's profile and a post page
+def profile_builder(page: IgPage) -> None:
+    grid = ["/p/OLD222/", "/pje_systems/p/OLD333/"]
+    if page.state.get("shared"):
+        grid = ["/pje_systems/p/NEW111/", *grid]
+    if page.state.get("archived"):
+        grid = [g for g in grid if "OLD222" not in g]
+    page.add(IG.GRID, count=len(grid), values={"href": grid})
+    pinned = ["/p/NEW111/"] if page.state.get("pinned") else []
+    if pinned:
+        page.add(IG.GRID_PINNED, values={"href": pinned})
+
+
+def post_builder(page: IgPage, *, with_archive: bool = True, archive_text: str = "Archive") -> None:
+    def menu(p: IgPage) -> None:
+        p.add(DELETE_BUTTON, text="Delete", on_click=lambda q: q.state.__setitem__("deleted", True))
+        p.add(IG.PIN[0], text="Pin to your profile", on_click=lambda q: q.state.__setitem__("pinned", True))
+        if with_archive:
+            p.add(IG.ARCHIVE[0], text=archive_text, on_click=lambda q: q.state.__setitem__("archived", True))
+        p.add('div[role="dialog"] button:text-is("Cancel")', text="Cancel")
+
+    page.add(IG.MORE_OPTIONS[0], on_click=menu)
+
+
+# --------------------------------------------------------------------------- carousel
+def carousel_page(*, alt_fields: int = 3, with_input: bool = True) -> IgPage:
+    page = IgPage()
+
+    def share(p: IgPage) -> None:
+        p.state["shared"] = True
+        p.add(IG.IMAGE_DONE[0])
+
+    def dialog(p: IgPage) -> None:
+        p.add('div[role="dialog"]')
+        if with_input:
+            p.add(IG.IMAGE_FILE_INPUT[0])
+        else:
+            p.add(IG.SELECT_FROM_COMPUTER[0], text="Select from computer", chooser=True)
+        p.add(IG.CROP_BUTTON[0], on_click=lambda q: q.add(IG.CROP_ORIGINAL[0], text="Original"))
+        p.add(instagram.NEXT[0], text="Next")
+        p.add(instagram.CAPTION[0])
+        p.add(IG.ACCESSIBILITY[0], text="Accessibility", on_click=lambda q: q.add(IG.ALT_INPUT[0], count=alt_fields))
+        p.add(instagram.SHARE[0], text="Share", on_click=share)
+
+    def home(p: IgPage) -> None:
+        p.add(instagram.CREATE[0], on_click=lambda q: q.add(instagram.CREATE_POST[0], text="Post", on_click=dialog))
+
+    page.pages = {HOME: home, PROFILE: profile_builder, NEW_POST: post_builder}
+    return page
+
+
+def carousel_job(**options: Any) -> PublishJob:
+    return PublishJob(
+        post_id="post-1",
+        account_id="acct-1",
+        platform="instagram_reels",
+        video_path=IMAGES[0],
+        content=PostContent(caption="Website-Relaunch in 3 Schritten", hashtags=["#webdesign"], options=options),
+        handle="pje_systems",
+        media_type="carousel",
+        media_paths=list(IMAGES),
+        alt_texts=["Titelfolie mit Logo", "", "Kontakt: pje-systems.de"],
+    )
+
+
+async def run_publish(page: IgPage, job: PublishJob, tmp_path: Any = None) -> tuple[Any, list[str]]:
+    stages: list[str] = []
+
+    async def on_stage(stage: str) -> None:
+        stages.append(stage)
+
+    job.trace = StepTrace(page, tmp_path)
+    result = await adapter(page).publish(page, job, on_stage)
+    return result, stages
+
+
+async def test_carousel_uploads_in_order_sets_crop_alt_texts_and_pins(tmp_path: Any) -> None:
+    page = carousel_page()
+
+    result, stages = await run_publish(page, carousel_job(pin_after_publish=True), tmp_path)
+
+    assert ("upload", IG.IMAGE_FILE_INPUT[0], IMAGES) in page.actions  # one set_input_files, display order
+    assert IG.CROP_ORIGINAL[0] in page.clicks()  # never the 1:1 default crop
+    typed = page.typed()
+    assert (instagram.CAPTION[0], "Website-Relaunch in 3 Schritten\n\n#webdesign") in typed
+    assert (f"{IG.ALT_INPUT[0]} >> nth=0", "Titelfolie mit Logo") in typed
+    assert (f"{IG.ALT_INPUT[0]} >> nth=2", "Kontakt: pje-systems.de") in typed
+    assert not any(sel.endswith("nth=1") for sel, _ in typed)  # empty alt text: field left alone
+    assert stages == ["uploading", "details", "submitting"]
+    assert result.url == NEW_POST  # found as the new entry of the profile grid
+    assert result.details["pin"] == {"status": "pinned", "url": NEW_POST, "verified": True}
+    assert page.state["pinned"] and not page.state.get("deleted")
+    assert DELETE_BUTTON not in page.clicks()
+    assert result.note == "" and result.roadblock is None
+    assert len(page.shots) >= 8  # a screenshot after each step
+
+
+async def test_carousel_without_hidden_input_uses_the_file_chooser() -> None:
+    page = carousel_page(with_input=False)
+
+    result, _ = await run_publish(page, carousel_job())
+
+    assert ("choose", IG.SELECT_FROM_COMPUTER[0], IMAGES) in page.actions
+    assert result.url == NEW_POST and "pin" not in result.details
+
+
+async def test_missing_alt_text_fields_stop_before_share() -> None:
+    page = carousel_page(alt_fields=2)
+
+    with pytest.raises(PermanentError, match="nur 2 Alt-Text-Felder für 3 Bilder"):
+        await run_publish(page, carousel_job())
+
+    assert instagram.SHARE[0] not in page.clicks()
+    assert not page.state.get("shared")
+
+
+async def test_failed_pin_never_fails_the_published_post() -> None:
+    page = carousel_page()
+    page.pages[NEW_POST] = lambda p: post_builder(p) or p.add(IG.NOT_FOUND[0])  # post page not loadable yet
+
+    result, _ = await run_publish(page, carousel_job(pin_after_publish=True))
+
+    assert result.url == NEW_POST
+    assert "nach dem Teilen" in result.note and "nicht gefunden" in result.note
+
+
+async def test_roadblock_after_sharing_keeps_the_post_and_reports_it() -> None:
+    page = carousel_page()
+
+    def checkpoint(p: IgPage) -> None:
+        p.address = "https://www.instagram.com/challenge/abc/"
+
+    page.pages[NEW_POST] = checkpoint
+
+    result, _ = await run_publish(page, carousel_job(pin_after_publish=True))
+
+    assert result.url == NEW_POST
+    assert isinstance(result.roadblock, ManualReviewError) and result.roadblock.code == "checkpoint"
+
+
+async def test_no_grid_before_means_no_guessed_url() -> None:
+    page = carousel_page()
+    page.pages[PROFILE] = lambda p: profile_builder(p) if p.state.get("shared") else None
+
+    result, _ = await run_publish(page, carousel_job(pin_after_publish=True))
+
+    assert result.url == PROFILE  # several entries after posting, none known before: no guess, no pin
+    assert "Beitrags-URL nicht ermittelt" in result.note and not page.state.get("pinned")
+
+
+# --------------------------------------------------------------------------- pin an existing post
+async def test_pin_existing_post_and_already_pinned() -> None:
+    page = IgPage()
+    page.state["shared"] = True
+    page.pages = {PROFILE: profile_builder, NEW_POST: post_builder}
+
+    out = await adapter(page).pin_post(page, NEW_POST, trace(page), "pje_systems")
+    assert out == {"status": "pinned", "url": NEW_POST, "verified": True}
+
+    page.pages[NEW_POST] = lambda p: p.add(
+        IG.MORE_OPTIONS[0], on_click=lambda q: q.add(IG.UNPIN[0], text="Unpin from profile")
+    )
+    out = await adapter(page).pin_post(page, NEW_POST, trace(page), "pje_systems")
+    assert out["status"] == "already_pinned"
+    assert ("press", "Escape") in page.actions
+
+
+# --------------------------------------------------------------------------- archive (never delete)
+OLD_POST = "https://www.instagram.com/p/OLD222/"
+
+
+def archive_page(**kw: Any) -> IgPage:
+    page = IgPage()
+    page.pages = {PROFILE: profile_builder, OLD_POST: lambda p: post_builder(p, **kw)}
+    return page
+
+
+async def test_archive_clicks_archive_and_never_delete() -> None:
+    page = archive_page()
+
+    out = await adapter(page).archive_post(page, OLD_POST, trace(page), "pje_systems")
+
+    assert out == {"status": "archived", "url": OLD_POST, "verified": True}
+    assert IG.ARCHIVE[0] in page.clicks()
+    assert DELETE_BUTTON not in page.clicks()
+    assert not page.state.get("deleted")
+
+
+@pytest.mark.parametrize("text", ["Delete", "Löschen", "Beitrag löschen", "Remove"])
+async def test_archive_aborts_when_the_target_says_delete(text: str) -> None:
+    page = archive_page(archive_text=text)
+
+    with pytest.raises(ForbiddenClickError):
+        await adapter(page).archive_post(page, OLD_POST, trace(page), "pje_systems")
+
+    assert IG.ARCHIVE[0] not in page.clicks()
+    assert not page.state.get("deleted") and not page.state.get("archived")
+
+
+async def test_archive_aborts_on_a_delete_aria_label() -> None:
+    page = archive_page()
+    page.pages[OLD_POST] = lambda p: p.add(
+        IG.MORE_OPTIONS[0],
+        on_click=lambda q: q.add(IG.ARCHIVE[0], text="Archivieren", attrs={"aria-label": "Beitrag löschen"}),
+    )
+
+    with pytest.raises(ForbiddenClickError):
+        await adapter(page).archive_post(page, OLD_POST, trace(page), "pje_systems")
+    assert IG.ARCHIVE[0] not in page.clicks()
+
+
+async def test_archive_not_in_menu_is_not_supported() -> None:
+    page = archive_page(with_archive=False)
+
+    with pytest.raises(NotSupportedError, match="kein „Archivieren“"):
+        await adapter(page).archive_post(page, OLD_POST, trace(page), "pje_systems")
+
+    assert ("press", "Escape") in page.actions
+    assert DELETE_BUTTON not in page.clicks()
+
+
+def test_no_selector_targets_delete_or_the_username() -> None:
+    """Static check: none of the module's selector lists names delete/remove or the username field."""
+    for name in dir(IG):
+        value = getattr(IG, name)
+        if name.isupper() and isinstance(value, (tuple, str)) and name not in ("FORBIDDEN_WORDS", "USERNAME_MARKERS"):
+            joined = " ".join(value) if isinstance(value, tuple) else value
+            low = joined.lower()
+            assert not any(w in low for w in ("delete", "löschen", "remove", "entfernen")), name
+            assert "username" not in low and "benutzername" not in low, name
+
+
+# --------------------------------------------------------------------------- story (mobile view)
+async def test_story_through_the_story_entry_and_file_chooser() -> None:
+    page = IgPage()
+    trigger = 'div[role="button"]:has-text("Your story")'
+    assert trigger in IG.STORY_TRIGGER
+
+    def editor(p: IgPage) -> None:
+        p.add(IG.STORY_SHARE[0], text="Add to your story", on_click=lambda q: q.add(IG.STORY_DONE[0]))
+
+    page.pages = {HOME: lambda p: p.add(trigger, text="Your story", chooser=True, on_click=editor)}
+
+    out = await adapter(page).publish_story(page, "/img/story.png", trace(page))
+
+    assert out == {"status": "published"}
+    assert ("choose", trigger, ["/img/story.png"]) in page.actions
+    assert IG.STORY_SHARE[0] in page.clicks()
+
+
+async def test_story_without_any_entry_is_not_supported() -> None:
+    page = IgPage()
+    page.pages = {HOME: lambda p: None, IG.STORY_URL: lambda p: p.add(IG.NOT_FOUND[0])}
+
+    with pytest.raises(NotSupportedError, match="keinen Story-Upload"):
+        await adapter(page).publish_story(page, "/img/story.png", trace(page))
+
+    assert not any(a[0] in ("upload", "choose") for a in page.actions)
+
+
+# --------------------------------------------------------------------------- highlight
+def highlight_page(*, stories: int = 5) -> IgPage:
+    page = IgPage()
+
+    def step_next(p: IgPage) -> None:
+        step = p.state.get("hl_step", 0)
+        if step == 0:  # name → story selection
+            p.drop(IG.HIGHLIGHT_NAME[0])
+            p.add(
+                IG.STORY_PICK[0],
+                count=stories,
+                on_click=lambda q: q.state.__setitem__("picked", q.state.get("picked", 0) + 1),
+            )
+        elif step == 1:  # selection → cover step
+            p.drop(instagram.NEXT[0])
+            p.add(IG.STORY_PICK[0], count=p.state.get("picked", 0))
+            p.add(IG.DIALOG_DONE[0], text="Done", on_click=done)
+        p.state["hl_step"] = step + 1
+
+    def done(p: IgPage) -> None:
+        p.state["created"] = True
+        p.drop(IG.DIALOG_DONE[0], IG.STORY_PICK[0])
+
+    def open_dialog(p: IgPage) -> None:
+        p.add(IG.HIGHLIGHT_NAME[0])
+        p.add(instagram.NEXT[0], text="Next", on_click=step_next)
+
+    def profile(p: IgPage) -> None:
+        p.add(IG.NEW_HIGHLIGHT[0], text="New", on_click=open_dialog)
+        p.add(IG.HIGHLIGHT_ITEMS[0], texts=["Leistungen"] + (["Projekte"] if p.state.get("created") else []))
+
+    page.pages = {PROFILE: profile}
+    return page
+
+
+async def test_highlight_with_name_newest_stories_and_cover_story() -> None:
+    page = highlight_page()
+
+    out = await adapter(page).create_highlight(
+        page, trace(page), handle="pje_systems", name="Projekte", story_count=3, cover_story_index=2
+    )
+
+    assert out == {"status": "created", "name": "Projekte", "stories": 3, "verified": True}
+    assert (IG.HIGHLIGHT_NAME[0], "Projekte") in page.typed()
+    picks = [c for c in page.clicks() if c.startswith(IG.STORY_PICK[0])]
+    assert picks == [f"{IG.STORY_PICK[0]} >> nth={i}" for i in (0, 1, 2)] + [f"{IG.STORY_PICK[0]} >> nth=1"]
+
+
+async def test_highlight_cover_upload_that_the_web_lacks_creates_nothing() -> None:
+    page = highlight_page()
+
+    with pytest.raises(NotSupportedError, match="Cover-Bild"):
+        await adapter(page).create_highlight(
+            page, trace(page), handle="pje_systems", name="Projekte", story_count=1, cover_path="/img/cover.png"
+        )
+
+    assert IG.DIALOG_DONE[0] not in page.clicks() and not page.state.get("created")
+
+
+async def test_highlight_without_new_entry_is_not_supported() -> None:
+    page = IgPage()
+    page.pages = {PROFILE: lambda p: None}
+
+    with pytest.raises(NotSupportedError, match="Highlights"):
+        await adapter(page).create_highlight(page, trace(page), handle="pje_systems", name="X", story_count=1)
+
+
+async def test_highlight_with_too_few_stories_creates_nothing() -> None:
+    page = highlight_page(stories=1)
+
+    with pytest.raises(PermanentError, match="nur 1 Storys"):
+        await adapter(page).create_highlight(page, trace(page), handle="pje_systems", name="X", story_count=3)
+    assert not page.state.get("created")
+
+
+# --------------------------------------------------------------------------- profile edit
+def edit_page(*, website_locked: bool = True, name_attrs: dict[str, str] | None = None) -> IgPage:
+    page = IgPage()
+    saved = {"name": "PJE", "bio": "Alte Bio", "web": "https://alt.example"}
+
+    def submit(p: IgPage) -> None:
+        for key, sel in (("name", IG.NAME_INPUT[0]), ("bio", IG.BIO_INPUT[0]), ("web", IG.WEBSITE_INPUT[0])):
+            saved[key] = p.els[sel]["value"]
+        p.add(IG.PROFILE_SAVED[0])
+
+    def build(p: IgPage) -> None:
+        p.add(USERNAME_INPUT, value="pje_systems", attrs={"name": "username"})
+        p.add(IG.NAME_INPUT[0], value=saved["name"], attrs=name_attrs or {"name": "first_name"})
+        p.add(IG.BIO_INPUT[0], value=saved["bio"])
+        p.add(IG.WEBSITE_INPUT[0], value=saved["web"])
+        if website_locked:
+            p.add(f"{IG.WEBSITE_INPUT[0]}:disabled")
+        p.add(IG.AVATAR_INPUT[0], on_upload=lambda q: q.add(IG.AVATAR_SAVED[0]))
+        p.add(IG.PROFILE_SUBMIT[0], text="Submit", on_click=submit)
+
+    page.pages = {IG.EDIT_URL: build}
+    page.state["saved"] = saved
+    return page
+
+
+async def test_profile_fields_per_status_and_username_untouched() -> None:
+    page = edit_page()
+    changes = {"display_name": "PJE Systems", "bio": "Websites für KMU\nAus Bayern", "website": "https://pje-systems.de",
+               "category": "Webdesigner"}  # fmt: skip
+
+    out = await adapter(page).update_profile(page, trace(page), changes, "/img/avatar.png")
+
+    f = out["fields"]
+    assert f["display_name"] == {"status": "updated"} and f["bio"] == {"status": "updated"}
+    assert f["website"]["status"] == "not_supported" and "gesperrt" in f["website"]["reason"]
+    assert f["category"]["status"] == "not_supported"
+    assert f["profile_picture"] == {"status": "updated"}
+    assert page.state["saved"]["name"] == "PJE Systems"
+    assert ("upload", IG.AVATAR_INPUT[0], ["/img/avatar.png"]) in page.actions
+    touched = [a for a in page.actions if len(a) > 1 and a[1] == USERNAME_INPUT]
+    assert touched == []  # the username field is never clicked, typed or read into
+
+
+async def test_profile_unchanged_values_are_not_submitted() -> None:
+    page = edit_page()
+
+    out = await adapter(page).update_profile(page, trace(page), {"display_name": "PJE", "bio": "Alte Bio"})
+
+    assert out["fields"] == {"display_name": {"status": "unchanged"}, "bio": {"status": "unchanged"}}
+    assert IG.PROFILE_SUBMIT[0] not in page.clicks()
+
+
+async def test_profile_refuses_a_field_that_is_the_username() -> None:
+    page = edit_page(name_attrs={"name": "username", "aria-label": "Benutzername"})
+
+    with pytest.raises(ForbiddenClickError, match="Benutzername"):
+        await adapter(page).update_profile(page, trace(page), {"display_name": "Neu"})
+
+    assert page.typed() == [] and IG.PROFILE_SUBMIT[0] not in page.clicks()
+
+
+# --------------------------------------------------------------------------- snapshot (read only)
+async def test_snapshot_reads_everything_and_touches_nothing(tmp_path: Any) -> None:
+    page = IgPage()
+
+    def profile(p: IgPage) -> None:
+        p.add(instagram.NOT_NOW[0], text="Not Now")  # a prompt the read-only snapshot leaves alone
+        p.add('meta[property="og:title"]', attrs={"content": "PJE Systems (@pje_systems) • Instagram-Fotos"})
+        p.add('meta[name="description"]', attrs={"content": "12 Follower, 3 gefolgt, 7 Beiträge – Sieh dir …"})
+        p.add("header", text="pje_systems\nProfil bearbeiten\n7 Beiträge\n12 Follower\n3 gefolgt\nPJE Systems\n"
+                             "Webdesigner\nWebsites für KMU\npje-systems.de")  # fmt: skip
+        p.add(IG.GRID, count=3, values={"href": ["/p/PIN111/", "/pje_systems/reel/REEL22/", "/p/OLD333/"]})
+        p.add(IG.GRID_PINNED, values={"href": ["/p/PIN111/"]})
+        p.add(IG.HIGHLIGHT_ITEMS[0], texts=["Leistungen", "Projekte\n", "Neu"])
+
+    def edit(p: IgPage) -> None:
+        p.add(IG.NAME_INPUT[0], value="PJE Systems")
+        p.add(IG.BIO_INPUT[0], value="Websites für KMU")
+        p.add(IG.WEBSITE_INPUT[0], value="https://pje-systems.de")
+
+    page.pages = {PROFILE: profile, IG.EDIT_URL: edit}
+    tr = StepTrace(page, tmp_path)
+
+    out = await adapter(page).profile_snapshot(page, tr, "pje_systems")
+
+    assert out["name"] == "PJE Systems" and out["bio"] == "Websites für KMU"
+    assert out["link"] == "https://pje-systems.de" and out["posts_count"] == "7"
+    assert out["category"] == "Webdesigner"
+    assert out["highlights"] == ["Leistungen", "Projekte"]
+    assert out["grid"] == [
+        {"url": "https://www.instagram.com/p/PIN111/", "pinned": True},
+        {"url": "https://www.instagram.com/reel/REEL22/", "pinned": False},
+        {"url": "https://www.instagram.com/p/OLD333/", "pinned": False},
+    ]
+    assert out["screenshot"] and out["screenshot"].startswith(str(tmp_path))
+    assert {a[0] for a in page.actions} == {"goto"}  # read only: no click, no typing, no upload
+
+
+# --------------------------------------------------------------------------- the step log
+async def test_trace_failure_has_step_screenshot_and_scrubbed_dom(tmp_path: Any) -> None:
+    page = carousel_page(alt_fields=1)
+    job = carousel_job()
+    job.trace = StepTrace(page, tmp_path)
+
+    async def on_stage(_: str) -> None:
+        return None
+
+    with pytest.raises(PermanentError) as exc:
+        await adapter(page).publish(page, job, on_stage)
+    info = await job.trace.failure(exc.value)
+
+    assert info["step"] == "Bildunterschrift"  # the last step that completed before the alt texts
+    assert info["screenshot"] and info["screenshot"].endswith(".png")
+    assert "<script" not in info["dom_excerpt"] and "Teilen" in info["dom_excerpt"]
+
+
+def test_post_url_helpers() -> None:
+    assert IG.canonical_post_url("https://www.instagram.com/reel/DeOerYmooIP/") == (
+        "https://www.instagram.com/reel/DeOerYmooIP/"
+    )
+    assert IG.canonical_post_url("/pje_systems/p/ABC123/?img_index=2") == "https://www.instagram.com/p/ABC123/"
+    assert IG.canonical_post_url("https://www.instagram.com/pje_systems/") is None
+    assert IG.handle_from_href("/pje_systems/") == "pje_systems"
+    assert IG.handle_from_href("/explore/") is None
+
+
+def test_category_from_the_real_profile_header() -> None:
+    """Header text as read (read-only) from instagram.com/pje_systems on 2026-12-17."""
+    header = (
+        "Notiz …\npje_systems\nPJE Systems | Webdesign & IT | Ingolstadt\n0 Beiträge\n15.300 Follower\n30 Gefolgt\n"
+        "IT-Unternehmen\n🚀 Digitale Lösungen für Unternehmen\n💻 Webdesign • Software • SEO\n📍 Bayern | "
+        "Deutschlandweit\n👇 Kostenloses Erstgespräch\npje-systems.de\nProfil bearbeiten\nZum Archiv\nNeu"
+    )
+    bio = "🚀 Digitale Lösungen für Unternehmen\n💻 Webdesign • Software • SEO"
+    name = "PJE Systems | Webdesign & IT | Ingolstadt"
+    assert IG.guess_category(header, handle="pje_systems", name=name, bio=bio) == "IT-Unternehmen"
+    no_category = header.replace("IT-Unternehmen\n", "")
+    assert IG.guess_category(no_category, handle="pje_systems", name=name, bio=bio) is None
+    assert IG.guess_category(header, handle="pje_systems", name=name, bio=None) is None  # bio unread: no guess
+    no_bio = "pje_systems\nPJE Systems\n0 Beiträge\n3 Follower\n1 Gefolgt\nIT-Unternehmen\nProfil bearbeiten"
+    assert IG.guess_category(no_bio, handle="pje_systems", name="PJE Systems", bio="") == "IT-Unternehmen"

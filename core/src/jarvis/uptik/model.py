@@ -11,6 +11,9 @@ from jarvis.tools.executor import ToolUserError
 PLATFORMS: tuple[str, ...] = ("tiktok", "instagram_reels", "youtube_shorts")
 PLATFORM_LABEL = {"tiktok": "TikTok", "instagram_reels": "Instagram Reels", "youtube_shorts": "YouTube Shorts"}
 CONNECTOR_ID = "uptik"
+# What a post carries: a video (Reels, TikTok, Shorts) or – Instagram only – one image or a carousel of 2–10 images.
+MEDIA_TYPES: tuple[str, ...] = ("video", "image", "carousel")
+IMAGE_MEDIA = ("image", "carousel")
 
 # queued → running → published | retry_wait → … | failed | blocked (account stopped) | needs_review | cancelled
 POST_STATUSES = ("queued", "running", "retry_wait", "published", "failed", "cancelled", "blocked", "needs_review")
@@ -43,6 +46,22 @@ class PermanentError(UptikError):
     """Will not get better by trying again: file missing, content rejected, option not settable."""
 
     error_class: ErrorClass = "permanent"
+
+
+class NotSupportedError(PermanentError):
+    """The platform's web page offers no way to do this (checked, not guessed). Reported as status
+    ``not_supported`` with the reason – never pretended to have worked."""
+
+    def __init__(self, message: str, *, code: str = "not_supported") -> None:
+        super().__init__(message, code=code)
+
+
+class ForbiddenClickError(PermanentError):
+    """A click target turned out to be something the connector must never press (delete / remove). The flow stops
+    before the click."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, code="forbidden_click")
 
 
 class ManualReviewError(UptikError):
@@ -116,7 +135,11 @@ class VideoInfo:
 
 @dataclass(slots=True)
 class PublishJob:
-    """What an adapter needs for one post on one account (the video path as the runner's browser sees it)."""
+    """What an adapter needs for one post on one account (paths as the runner's browser sees them).
+
+    Video posts use ``video_path``; image posts (``media_type`` image/carousel) ``media_paths`` in display order with
+    one ``alt_texts`` entry per image ("" = none). ``trace`` (``jarvis.uptik.trace.StepTrace``) takes a screenshot
+    after each step when set."""
 
     post_id: str
     account_id: str
@@ -124,9 +147,17 @@ class PublishJob:
     video_path: str
     content: PostContent
     handle: str = ""
+    media_type: str = "video"
+    media_paths: list[str] = field(default_factory=list)
+    alt_texts: list[str] = field(default_factory=list)
+    trace: Any = None
 
 
 @dataclass(slots=True)
 class PublishResult:
     url: str | None = None
     note: str = ""
+    # A roadblock seen *after* the post was confirmed (e.g. while pinning): the post stays published, the account is
+    # still stopped.
+    roadblock: ManualReviewError | None = None
+    details: dict[str, Any] = field(default_factory=dict)

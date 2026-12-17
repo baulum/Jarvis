@@ -127,6 +127,7 @@ class FakeSession:
         self._statuses: list[int] = []
         self.polls = 0
         self.closed = False
+        self.mobile = False
         web.sessions.append(self)
 
     def _adapter(self) -> Any:
@@ -200,6 +201,35 @@ class FakeSession:
     async def storage_state(self) -> dict[str, Any]:
         return {"cookies": [{"name": "sessionid", "value": self.web.cookie, "domain": ".example"}], "origins": []}
 
+    # image flows: several files, file chooser, reading attributes (nothing on this page has any)
+    async def upload_files(self, selector: str, paths: list[str]) -> None:
+        self.act("upload_files", list(paths))
+
+    async def choose_files(self, trigger: str, paths: list[str], timeout_ms: int = 10_000) -> bool:
+        self.act("choose_files", trigger, list(paths))
+        return True
+
+    async def count(self, selector: str) -> int:
+        return 10
+
+    async def attr(self, selector: str, name: str) -> str | None:
+        return None
+
+    async def attrs(self, selector: str, name: str) -> list[str]:
+        return []
+
+    async def texts(self, selector: str) -> list[str]:
+        return []
+
+    async def input_value(self, selector: str) -> str | None:
+        return None
+
+    async def html(self, selector: str = "body") -> str:
+        return "<div>fake</div>"
+
+    async def screenshot(self, path: str) -> str | None:
+        return None
+
     async def close(self) -> None:
         self.closed = True
 
@@ -212,13 +242,15 @@ class FakeRunner:
     async def available(self) -> tuple[bool, str]:
         return (True, "") if self.web.runner_ok else (False, "Kein Browser (simuliert)")
 
-    async def open(self, storage_state: dict[str, Any] | None, *, headless: bool) -> FakeSession:
+    async def open(self, storage_state: dict[str, Any] | None, *, headless: bool, mobile: bool = False) -> FakeSession:
         pf = self.account["platform"]
         if storage_state is None:
             return FakeSession(self.web, pf, "login", None, headless)
         plan = self.web.plans.get(self.account["id"]) or self.web.plans.get(pf) or []
         behavior = plan.pop(0) if plan else "ok"
-        return FakeSession(self.web, pf, behavior, storage_state, headless)
+        session = FakeSession(self.web, pf, behavior, storage_state, headless)
+        session.mobile = mobile
+        return session
 
     async def stage_video(self, path: Path) -> str:
         self.web.staged.append(str(path))

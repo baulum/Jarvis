@@ -242,7 +242,11 @@ async def upload(
 
 # ------------------------------------------------------------------ posts
 class PostBody(BaseModel):
-    video: str = Field(min_length=3, max_length=2048)
+    video: str = Field(default="", max_length=2048)  # empty for an Instagram image post
+    media_type: Literal["video", "image", "carousel"] | None = None
+    images: list[str] = Field(default_factory=list, max_length=10)
+    alt_texts: list[str] = Field(default_factory=list, max_length=10)
+    pin_after_publish: bool | None = None
     caption: str = Field(default="", max_length=5000)
     hashtags: list[str] | str = Field(default_factory=list)
     title: str = Field(default="", max_length=100)
@@ -255,6 +259,9 @@ class PostBody(BaseModel):
         out = self.model_dump(exclude_none=True)
         if not out.get("publish_at"):
             out.pop("publish_at", None)
+        for key in ("video", "images", "alt_texts"):
+            if not out.get(key):
+                out.pop(key, None)
         if out.get("per_platform"):
             out["per_platform"] = {k: v for k, v in out["per_platform"].items() if k in PLATFORMS}
         return out
@@ -273,6 +280,8 @@ async def validate(body: PostBody, st: AppState = StateDep, p: Principal = Sir) 
         "video_name": out["video_name"],
         "video_size": out["video_size"],
         "video_duration": out.get("video_duration"),
+        "media_type": out.get("media_type") or "video",
+        "image_notes": out.get("image_notes") or [],
         "publish_at_label": out.get("publish_at_label"),
     }
 

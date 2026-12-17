@@ -143,6 +143,40 @@ YouTube Shorts ist ohne Developer-App über YouTube Studio im Browser machbar un
 **standardmäßig aus** und als experimentell markiert (Google-Konten reagieren besonders empfindlich auf Automatisierung).
 Einstellungen, die Sir wählt, werden geprüft gesetzt: Lässt sich eine nicht setzen, wird **nicht** veröffentlicht.
 
+### Instagram: Bilder, Storys, Highlights, Profil, Archiv (seit 2026-12-17)
+
+Für den Instagram-Relaunch kann der Connector mehr als Reels – alles mit der gespeicherten Sitzung des Kontos, im
+selben Runner, unter Kontosperre (nie zwei Browser je Konto), mit Circuit-Breaker und Freigabe:
+
+| Funktion | Weg | Ansicht | Werkzeug / Risiko |
+|---|---|---|---|
+| Bild-/Carousel-Beitrag (1–10 PNG/JPG, empfohlen 1080×1350, gleiches Seitenverhältnis) | Erstellen → verstecktes `input[type=file]` (`set_input_files`, alle Bilder in Reihenfolge) bzw. File-Chooser über „Vom Computer auswählen“ → Zuschnitt „Original“ (sonst 4:5; nie das 1:1-Standard-Zuschneiden) → Weiter → Weiter → Caption → „Barrierefreiheit“ → Alternativtext je Bild → Teilen | Desktop | `uptik_publish_now` / `uptik_schedule_post` mit `images`, `alt_texts`, `pin_after_publish`; Warteschlange wie Videos (`media_type` image/carousel) – *high* |
+| Beitrags-URL | Profil-Raster vorher/nachher: der neue Eintrag ist der Beitrag (`/p/<shortcode>/`); ohne lesbares Raster vorher wird nie geraten | Desktop | Teil des Beitrags |
+| Anheften | „…“ → „An dein Profil anheften“, geprüft im Raster (Pin-Symbol) | Desktop, sonst mobil | `uptik_instagram_pin_post` – *high*; nach einem Beitrag (`pin_after_publish`) lässt ein Fehler den Beitrag veröffentlicht |
+| Story (1080×1920) | „Deine Story“ → File-Chooser, sonst `/create/story/` → „Zu deiner Story hinzufügen“ | mobil (iPhone-Viewport, mobiler User-Agent, Touch, gleiche Cookies) | `uptik_instagram_publish_story` – *high* |
+| Highlight | Profil → „Neu“ → Name (≤ 15) → die N neuesten Storys → Cover (eigenes Bild, falls das Web einen Upload anbietet, sonst eine der Storys) → „Fertig“ | mobil, sonst Desktop | `uptik_instagram_create_highlight` – *high* |
+| Profil | `/accounts/edit/`: Bio, Website, Profilbild (verstecktes Datei-Feld bzw. „Foto ändern“ → „Foto hochladen“), Kategorie; was fehlt, einmal in der mobilen Ansicht | Desktop, Rest mobil | `uptik_instagram_update_profile` – *high*; **kein** Benutzername-Parameter |
+| Archivieren | Beitrags-URL → „…“ → „Archivieren“ | Desktop, sonst mobil | `uptik_instagram_archive_post` – *high*; es gibt keine Löschfunktion |
+| Profil-Snapshot | Profil + Bearbeiten-Seite nur lesen: Name, Bio, Link, Kategorie (Zeile über der Bio, heuristisch), Anzahl Beiträge, Highlights, Raster (URL, angepinnt), Screenshot | Desktop | `uptik_instagram_profile_snapshot` – *low* |
+
+Schutzregeln: Jeder Klick dieser Abläufe liest vorher Text, `aria-label`, `title` und `value` des Ziels – enthält es
+„löschen/delete/entfernen/remove“, bricht der Ablauf **vor** dem Klick ab (`ForbiddenClickError`). Felder, deren Name,
+ID, Label oder Platzhalter auf den Benutzernamen zeigen, werden nie bearbeitet. Was das Web nicht anbietet, endet mit
+`status: not_supported` und Begründung (je Ansicht), nie mit vorgetäuschtem Erfolg. Die mobile Emulation ist die eine,
+von Sir ausdrücklich gewünschte Ausnahme von „kein geänderter User-Agent“ und gilt nur für diese Abläufe.
+
+Schritt-Log: nach jedem Schritt ein Screenshot nach `<data_dir>/uptik/logs/<Zeit>-<Art>-<Konto>/` (die 60 neuesten
+Läufe bleiben); bei einem Fehler kommen Schritt, Screenshot und ein bereinigter DOM-Ausschnitt (ohne Skripte,
+Query-Strings, lange Tokens) zurück bzw. als Ereignis `trace` an den Beitrag. Bilder nur aus freigegebenen Ordnern
+(`image_dirs`, Standard `~/Pictures`, `~/Downloads`, `~/Desktop`, dazu `video_dirs` und Uploads); die Datei wird nach
+der Freigabe erneut geprüft (Größe + SHA-256).
+
+Live gegen instagram.com/pje_systems am 2026-12-17 nur **gelesen** (Snapshot + DOM-Probe, keine Klicks, Sitzung nicht
+zurückgeschrieben): bestätigt sind „Neu“ für Highlights (Desktop, `Plus-Symbol`), „Deine Story“ (mobil), Bio-Feld,
+Website-Feld gesperrt („nur in der App“ → `not_supported`), kein Namensfeld auf `/accounts/edit/` (Name liegt in der
+Kontenübersicht → `not_supported`), Profilbild-Datei-Felder, „Senden“. Ungeprüft (würde etwas verändern): Zuschnitt,
+Barrierefreiheit/Alt-Text, Anheften, Archivieren, Story-Editor, Highlight-Dialog.
+
 ## 5. Wo der Browser läuft (macOS, Windows, Linux)
 
 Jedes Konto hat einen Runner: `local` (Browser auf dem Rechner mit dem Core) oder `device` (Browser auf Sirs
@@ -177,7 +211,9 @@ Pfade und Schlüsselbund sind gekapselt: Datenordner über `config/platform/<os>
   Funktionen über dieselben Endpunkte; Videos aus dem Eingang oder dem Upload-Ordner (Hochladen vom Handy ist nicht
   eingebaut).
 * **Agent**: `uptik_status`, `uptik_list_accounts`, `uptik_connect_account`, `uptik_publish_now`,
-  `uptik_schedule_post`, `uptik_validate_post`, `uptik_list_queue`, `uptik_cancel_post`, `uptik_history`.
+  `uptik_schedule_post`, `uptik_validate_post`, `uptik_list_queue`, `uptik_cancel_post`, `uptik_history`;
+  Instagram: `uptik_instagram_pin_post`, `uptik_instagram_publish_story`, `uptik_instagram_create_highlight`,
+  `uptik_instagram_update_profile`, `uptik_instagram_archive_post`, `uptik_instagram_profile_snapshot`.
 
 ## 7. Tests
 
@@ -186,7 +222,9 @@ Alle automatisierten Tests laufen gegen einen Fake-Browser (`core/tests/unit/upt
 `core/tests/unit/uptik/`: Queue (Reihenfolge, Lease, Neustart), Retry, Zeitplanung (Sommer-/Winterzeit),
 Validierung, Circuit-Breaker (Erkennung + Zustände), Sitzungsverschlüsselung, simulierte Anmeldung, Übergabe,
 Fan-out sofort und geplant, Fehler mit Wiederholung, Captcha/429/Checkpoint, deaktivierter Connector, Not-Aus, REST-API,
-Gateway-Allowlist. Dazu `desktop/src/lib/uptik.test.ts`, `apps/jarvis_mobile/test/uptik_test.dart`,
+Gateway-Allowlist; Instagram-Bildabläufe gegen eine geskriptete Seite (`test_uptik_instagram_media.py`: Carousel mit
+Alt-Text und Pin, Story, Highlight, Profil, Archiv – „Löschen“ wird nie geklickt –, Snapshot) und über Freigaben und
+Warteschlange (`test_uptik_instagram_tools.py`). Dazu `desktop/src/lib/uptik.test.ts`, `apps/jarvis_mobile/test/uptik_test.dart`,
 `device_agent/tests/test_browser_session.py`.
 
 ## 8. Nicht verifiziert / offen
@@ -196,5 +234,8 @@ Gateway-Allowlist. Dazu `desktop/src/lib/uptik.test.ts`, `apps/jarvis_mobile/tes
 * Für einen Live-Test braucht es Sirs Freigabe: ein **Testkonto** je Plattform (kein Geschäftskonto), Sichtbarkeit
   „nur ich“/„privat“, ein Testvideo, ein beobachteter Lauf am Desktop.
 * Device-Agent-Weg (`browser.session`) nie auf echtem Windows/Linux gelaufen.
+* Auf dem Mac ohne Google Chrome startet der lokale Runner nur, wenn Playwrights Chromium zur installierten
+  Playwright-Version passt (`cd core && uv run playwright install chromium`) oder `browser_path` gesetzt ist – am
+  2026-12-17 fehlte Build 1248 (vorhanden: 1243, 1259).
 * Offene Entscheidungen für Sir: YouTube Shorts einschalten oder nicht; Testkonten für Live-Tests; ob Übergabe aus
   der Videoproduktion aktiv sein soll; Uhrzeit für übernommene Videos.

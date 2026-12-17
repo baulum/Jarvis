@@ -33,6 +33,7 @@ class PlatformAdapter(ABC):
     logged_out_url_parts: tuple[str, ...] = ()
     logged_in_selectors: tuple[str, ...] = ()
     poll_ms: int = 2_000
+    supports_images: bool = False  # image posts / carousels (Instagram only)
 
     def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
         self.now = now  # monotonic seconds; tests pass the fake browser's clock

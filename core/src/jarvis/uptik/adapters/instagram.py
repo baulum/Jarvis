@@ -4,6 +4,8 @@ Videos uploaded in the web dialog are published as Reels. UpTik has no Instagram
 
 from __future__ import annotations
 
+from typing import Any
+
 from jarvis.uptik.adapters.base import PlatformAdapter, StageFn
 from jarvis.uptik.model import PublishJob, PublishResult, RetryableError
 from jarvis.uptik.runners import BrowserSession
@@ -155,6 +157,19 @@ class InstagramReelsAdapter(PlatformAdapter):
                 return
             await self.guard(s)
 
+    async def advanced_settings(self, s: BrowserSession, o: dict[str, Any]) -> None:
+        """Comments off / like count hidden, when Sir chose it (verified; a setting is never silently skipped)."""
+        if o.get("allow_comments") is False or o.get("hide_like_count"):
+            await self.click_first(s, ADVANCED, "Erweiterte Einstellungen", setting=True)
+            if o.get("hide_like_count"):
+                await self.set_checkbox(
+                    s, ("Hide like", "„Gefällt mir“-Angaben", "Anzahl der „Gefällt mir“"), True, "Like-Zahl verbergen"
+                )
+            if o.get("allow_comments") is False:
+                await self.set_checkbox(
+                    s, ("Turn off commenting", "Kommentarfunktion deaktivieren"), True, "Kommentare deaktivieren"
+                )
+
     async def publish(self, s: BrowserSession, job: PublishJob, on_stage: StageFn) -> PublishResult:
         await s.goto(self.upload_url)
         await s.wait(2_500)
@@ -181,17 +196,7 @@ class InstagramReelsAdapter(PlatformAdapter):
             await self.guard(s)
         await on_stage("details")
         await self.replace_text(s, CAPTION, job.content.text(), "Bildunterschrift")
-        o = job.content.options
-        if o.get("allow_comments") is False or o.get("hide_like_count"):
-            await self.click_first(s, ADVANCED, "Erweiterte Einstellungen", setting=True)
-            if o.get("hide_like_count"):
-                await self.set_checkbox(
-                    s, ("Hide like", "„Gefällt mir“-Angaben", "Anzahl der „Gefällt mir“"), True, "Like-Zahl verbergen"
-                )
-            if o.get("allow_comments") is False:
-                await self.set_checkbox(
-                    s, ("Turn off commenting", "Kommentarfunktion deaktivieren"), True, "Kommentare deaktivieren"
-                )
+        await self.advanced_settings(s, job.content.options)
         share = await self.first(s, SHARE, 30_000)
         if share is None:
             raise RetryableError("Instagram: Teilen-Knopf nicht gefunden", code="selector")
